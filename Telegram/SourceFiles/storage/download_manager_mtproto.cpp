@@ -127,7 +127,7 @@ DownloadManagerMtproto::DownloadManagerMtproto(not_null<ApiWrap*> api)
 	}) | rpl::on_next([=](MTP::ShiftedDcId shiftedDcId) {
 		sessionTimedOut(
 			MTP::BareDcId(shiftedDcId),
-			MTP::GetDcIdShift(shiftedDcId));
+			MTP::GetDcIdShift(shiftedDcId) - MTP::kBaseDownloadDcShift);
 	}, _lifetime);
 }
 
@@ -178,7 +178,7 @@ void DownloadManagerMtproto::checkSendNextAfterSuccess(MTP::DcId dcId) {
 }
 
 bool DownloadManagerMtproto::trySendNextPart(MTP::DcId dcId, Queue &queue) {
-	auto &balanceData = _balanceData[dcId];
+	const auto &balanceData = _balanceData[dcId];
 	const auto &sessions = balanceData.sessions;
 	const auto bestIndex = [&] {
 		const auto proj = [](const DcSessionBalanceData &data) {
@@ -778,7 +778,7 @@ void DownloadMtprotoTask::getCdnFileHashesDone(
 			const auto goodBytes = std::move(i->second);
 			const auto weak = base::make_weak(this);
 			i = _cdnUncheckedParts.erase(i);
-			if (!feedPart(goodOffset, goodBytes) || !weak) {
+			if (!partLoaded(goodOffset, goodBytes) || !weak) {
 				return;
 			}
 		} break;
@@ -916,10 +916,14 @@ void DownloadMtprotoTask::removeFromQueue() {
 	_owner->remove(this);
 }
 
-void DownloadMtprotoTask::partLoaded(
+bool DownloadMtprotoTask::partLoaded(
 		int64 offset,
 		const QByteArray &bytes) {
-	feedPart(offset, bytes);
+	if (bytes.size() > Storage::kDownloadPartSize) {
+		cancelOnFail();
+		return false;
+	}
+	return feedPart(offset, bytes);
 }
 
 bool DownloadMtprotoTask::normalPartFailed(

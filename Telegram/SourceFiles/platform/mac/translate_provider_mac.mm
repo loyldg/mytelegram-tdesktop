@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "platform/mac/translate_provider_mac.h"
 
+#ifndef TDESKTOP_DISABLE_SWIFT6
+
 #include "base/weak_ptr.h"
 #include "spellcheck/platform/platform_language.h"
 #include "translate_provider_mac_swift_bridge.h"
@@ -62,7 +64,6 @@ public:
 				auto guard = std::unique_ptr<CallbackContext>(
 					static_cast<CallbackContext*>(context));
 				auto done = std::move(guard->done);
-				const auto isAlive = (guard->provider.get() != nullptr);
 				auto result = Ui::TranslateProviderResult();
 				if (resultUtf8 != nullptr) {
 					result.text = TextWithEntities{
@@ -76,10 +77,7 @@ public:
 				} else if (!result.text.has_value()) {
 					result.error = Ui::TranslateProviderError::Unknown;
 				}
-				if (!isAlive) {
-					return;
-				}
-				crl::on_main([=,
+				crl::on_main(std::move(guard->provider), [=,
 						done = std::move(done),
 						result = std::move(result)] {
 					done(std::move(result));
@@ -101,5 +99,20 @@ std::unique_ptr<Ui::TranslateProvider> CreateTranslateProvider() {
 bool IsTranslateProviderAvailable() {
 	return TranslateProviderMacSwiftIsAvailable();
 }
+
+#else // TDESKTOP_DISABLE_SWIFT6
+
+// Local on-device translation disabled (no Swift 6).
+namespace Platform {
+
+std::unique_ptr<Ui::TranslateProvider> CreateTranslateProvider() {
+	return nullptr;
+}
+
+bool IsTranslateProviderAvailable() {
+	return false;
+}
+
+#endif // TDESKTOP_DISABLE_SWIFT6
 
 } // namespace Platform

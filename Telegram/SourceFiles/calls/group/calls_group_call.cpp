@@ -313,19 +313,22 @@ struct ParticipantVideoParams {
 			return false;
 		}
 		const auto &list = data.vsource_groups().v;
-		if (list.size() != was.ssrcGroups.size()) {
-			return false;
-		}
+		const auto count = int(was.ssrcGroups.size());
 		auto index = 0;
 		for (const auto &group : list) {
 			const auto equal = group.match([&](
 					const MTPDgroupCallParticipantVideoSourceGroup &data) {
+				const auto list = data.vsources().v;
+				if (list.isEmpty()) {
+					return true; // ParseVideoParams() drops such groups.
+				} else if (index >= count) {
+					return false;
+				}
 				const auto &group = was.ssrcGroups[index++];
 				if (gsl::make_span(data.vsemantics().v)
 					!= gsl::make_span(group.semantics)) {
 					return false;
 				}
-				const auto list = data.vsources().v;
 				if (list.size() != group.ssrcs.size()) {
 					return false;
 				}
@@ -341,7 +344,7 @@ struct ParticipantVideoParams {
 				return false;
 			}
 		}
-		return true;
+		return (index == count);
 	});
 }
 
@@ -361,6 +364,9 @@ struct ParticipantVideoParams {
 			group.match([&](
 					const MTPDgroupCallParticipantVideoSourceGroup &data) {
 				const auto &list = data.vsources().v;
+				if (list.isEmpty()) {
+					return; // tgcalls reads the first ssrc of a group.
+				}
 				auto ssrcs = std::vector<uint32_t>();
 				ssrcs.reserve(list.size());
 				for (const auto &ssrc : list) {
@@ -1256,10 +1262,6 @@ bool GroupCall::listenersHidden() const {
 	return _listenersHidden;
 }
 
-bool GroupCall::emptyRtmp() const {
-	return _emptyRtmp.current();
-}
-
 rpl::producer<bool> GroupCall::emptyRtmpValue() const {
 	return _emptyRtmp.value();
 }
@@ -1606,6 +1608,7 @@ void GroupCall::rejoin(not_null<PeerData*> as) {
 	_joinState.action = JoinAction::Joining;
 	_joinState.ssrc = 0;
 	_initialMuteStateSent = false;
+	_systemMuteReconciled = false;
 	setState(State::Joining);
 	if (!tryCreateController()) {
 		setInstanceMode(InstanceMode::None);
@@ -1794,6 +1797,13 @@ void GroupCall::joinDone(
 		: State::Joined);
 	applyMeInCallLocally();
 	maybeSendMutedUpdate(wasMuteState);
+	_systemMuteReconciled = true;
+	if (!_rtmp) {
+		const auto state = muted();
+		const auto nowMuted = (state != MuteState::Active)
+			&& (state != MuteState::PushToTalk);
+		Core::App().mediaDevices().setCaptureMuted(nowMuted);
+	}
 
 	for (auto &state : _subchains) {
 		// Accept initial join blocks.
@@ -2583,7 +2593,7 @@ void GroupCall::applySubChainUpdate(
 		int next) {
 	Expects(subchain >= 0 && subchain < kSubChainsCount);
 
-	auto &entry = _subchains[subchain];
+	const auto &entry = _subchains[subchain];
 	auto raw = std::vector<TdE2E::Block>();
 	raw.reserve(blocks.size());
 	for (const auto &block : blocks) {
@@ -2699,8 +2709,8 @@ void GroupCall::setupMediaDevices() {
 			const auto muted = (state != MuteState::Active)
 				&& (state != MuteState::PushToTalk);
 			const auto track = !muted || (state == MuteState::Muted);
-			devices->setCaptureMuteTracker(this, track);
 			devices->setCaptureMuted(muted);
+			devices->setCaptureMuteTracker(this, track);
 		}, _lifetime);
 	}
 }
@@ -2712,7 +2722,19 @@ void GroupCall::captureMuteChanged(bool mute) {
 			|| oldState == MuteState::RaisedHand
 			|| oldState == MuteState::Muted)) {
 		return;
+	} else if (!mute
+		&& (oldState == MuteState::ForceMuted
+			|| oldState == MuteState::RaisedHand)) {
+		crl::on_main(this, [] {
+			Core::App().mediaDevices().setCaptureMuted(true);
+		});
+		return;
 	} else if (!mute && oldState != MuteState::Muted) {
+		return;
+	} else if (!mute && !_systemMuteReconciled) {
+		crl::on_main(this, [] {
+			Core::App().mediaDevices().setCaptureMuted(true);
+		});
 		return;
 	}
 	setMutedAndUpdate(mute ? MuteState::Muted : MuteState::Active);
@@ -3348,14 +3370,6 @@ void GroupCall::requestCurrentTimeStart(
 	).send();
 }
 
-void GroupCall::requestCurrentTimeCancel(
-		not_null<RequestCurrentTimeTask*> task) {
-	const auto i = _requestCurrentTimes.find(task.get());
-	if (i != end(_requestCurrentTimes)) {
-		_requestCurrentTimes.erase(i);
-	}
-}
-
 int64 GroupCall::approximateServerTimeInMs() const {
 	Expects(_serverTimeMs != 0);
 
@@ -3496,10 +3510,11 @@ void GroupCall::fillActiveVideoEndpoints() {
 		return;
 	}
 
+	// A missing self row is a rejoin or a gap, not a video withdrawal.
 	const auto me = real->participantByPeer(joinAs());
 	if (me && me->videoJoined) {
 		_videoIsWorking = true;
-	} else {
+	} else if (me) {
 		_videoIsWorking = false;
 		toggleVideo(false);
 		toggleScreenSharing(std::nullopt);

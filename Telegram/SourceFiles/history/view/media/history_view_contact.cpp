@@ -32,7 +32,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
-#include "styles/style_layers.h"
 
 namespace HistoryView {
 namespace {
@@ -215,12 +214,7 @@ Contact::Contact(
 
 	_nameLine.setText(
 		st::webPageTitleStyle,
-		tr::lng_full_name(
-			tr::now,
-			lt_first_name,
-			data.firstName,
-			lt_last_name,
-			data.lastName).trimmed(),
+		langFullName(data.firstName, data.lastName),
 		Ui::WebpageTextTitleOptions());
 
 	_phoneLine.setText(
@@ -261,16 +255,19 @@ QSize Contact::countOptimalSize() {
 	}
 
 	const auto vcardBoxFactory = _vcardBoxFactory;
+	const auto mediaEditor = (_parent->context() == Context::MediaEditor);
 	_buttons.clear();
-	if (_contact) {
-		const auto message = tr::lng_contact_send_message(tr::now).toUpper();
+	if (mediaEditor) {
+		_mainButton.link = nullptr;
+	} else if (_contact) {
+		const auto message = tr::lng_contact_send_message(tr::now, tr::upper);
 		_buttons.push_back({
 			message,
 			st::semiboldFont->width(message),
 			SendMessageClickHandler(_contact),
 		});
 		if (!_contact->isContact()) {
-			const auto add = tr::lng_contact_add(tr::now).toUpper();
+			const auto add = tr::lng_contact_add(tr::now, tr::upper);
 			_buttons.push_back({
 				add,
 				st::semiboldFont->width(add),
@@ -279,14 +276,14 @@ QSize Contact::countOptimalSize() {
 		}
 		_mainButton.link = _buttons.front().link;
 	} else if (vcardBoxFactory) {
-		const auto view = tr::lng_contact_details_button(tr::now).toUpper();
+		const auto view = tr::lng_contact_details_button(tr::now, tr::upper);
 		_buttons.push_back({
 			view,
 			st::semiboldFont->width(view),
 			AddContactClickHandler(_parent->data()),
 		});
 	}
-	if (vcardBoxFactory) {
+	if (vcardBoxFactory && !mediaEditor) {
 		_mainButton.link = std::make_shared<LambdaClickHandler>([=](
 				const ClickContext &context) {
 			const auto my = context.other.value<ClickHandlerContext>();

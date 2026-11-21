@@ -27,6 +27,7 @@ template <typename Update>
 	switch (type) {
 	case Type::Mentions: return Flag::UnreadMentions;
 	case Type::Reactions: return Flag::UnreadReactions;
+	case Type::PollVotes: return Flag::UnreadPollVotes;
 	}
 	Unexpected("Type in HistoryUnreadThings::UpdateFlag.");
 }
@@ -40,8 +41,11 @@ template <typename Update>
 }
 
 [[nodiscard]] Data::SublistUpdate::Flag SublistUpdateFlag(Type type) {
-	Expects(type == Type::Reactions);
+	Expects(type == Type::Reactions || type == Type::PollVotes);
 
+	if (type == Type::PollVotes) {
+		return Data::SublistUpdate::Flag::UnreadPollVotes;
+	}
 	return Data::SublistUpdate::Flag::UnreadReactions;
 }
 
@@ -58,6 +62,9 @@ void Proxy::setCount(int count) {
 		createData();
 	}
 	auto &list = resolveList();
+	if (!count) {
+		list.clear();
+	}
 	const auto loaded = list.loadedCount();
 	if (loaded > count) {
 		LOG(("API Warning: "
@@ -65,10 +72,23 @@ void Proxy::setCount(int count) {
 		count = loaded;
 	}
 	const auto had = (list.count() > 0);
-	const auto &other = (_type == Type::Mentions)
-		? _data->reactions
-		: _data->mentions;
-	if (!count && other.count(-1) == 0) {
+	const auto othersEmpty = [&] {
+		for (auto t : { Type::Mentions, Type::Reactions, Type::PollVotes }) {
+			if (t == _type) {
+				continue;
+			}
+			const auto &other = (t == Type::Mentions)
+				? _data->mentions
+				: (t == Type::Reactions)
+				? _data->reactions
+				: _data->pollVotes;
+			if (other.count(-1) != 0) {
+				return false;
+			}
+		}
+		return true;
+	}();
+	if (!count && othersEmpty) {
 		_data = nullptr;
 	} else {
 		list.setCount(count);
@@ -79,6 +99,8 @@ void Proxy::setCount(int count) {
 			_thread->hasUnreadMentionChanged(has);
 		} else if (_type == Type::Reactions) {
 			_thread->hasUnreadReactionChanged(has);
+		} else if (_type == Type::PollVotes) {
+			_thread->hasUnreadPollVoteChanged(has);
 		}
 	}
 }
@@ -137,6 +159,8 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 		resolveList().clear();
 	}
 	const auto history = _thread->owningHistory();
+	auto &owner = history->owner();
+	const auto weak = base::make_weak(_thread);
 	auto fullCount = slice.match([&](
 			const MTPDmessages_messagesNotModified &) {
 		LOG(("API Error: received messages.messagesNotModified! "
@@ -159,7 +183,6 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 		return data.vcount().v;
 	});
 
-	auto &owner = _thread->owner();
 	const auto messages = slice.match([&](
 			const MTPDmessages_messagesNotModified &) {
 		LOG(("API Error: received messages.messagesNotModified! "
@@ -170,11 +193,10 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 		owner.processChats(data.vchats());
 		return data.vmessages().v;
 	});
-	if (!messages.isEmpty() && !_data) {
-		createData();
+	if (!weak) {
+		return;
 	}
 	auto added = false;
-	const auto list = _data ? &resolveList() : nullptr;
 	const auto localFlags = MessageFlags();
 	const auto type = NewMessageType::Existing;
 	for (const auto &message : messages) {
@@ -183,43 +205,63 @@ void Proxy::addSlice(const MTPmessages_Messages &slice, int alreadyLoaded) {
 			message,
 			localFlags,
 			type);
+		if (!weak) {
+			return;
+		}
+		if (_type == Type::PollVotes) {
+			item->setHasUnreadPollVote();
+		}
 		const auto is = [&] {
 			switch (_type) {
 			case Type::Mentions: return item->isUnreadMention();
 			case Type::Reactions: return item->hasUnreadReaction();
+			case Type::PollVotes: return item->hasUnreadPollVote();
 			}
 			Unexpected("Type in Proxy::addSlice.");
 		}();
 		if (is) {
-			list->insert(item->id);
+			if (!_data) {
+				createData();
+			}
+			resolveList().insert(item->id);
 			added = true;
 		}
 	}
 	if (!added) {
-		fullCount = loadedCount();
+		fullCount = _data ? resolveList().loadedCount() : 0;
 	}
 	setCount(fullCount);
-	notifyUpdated();
+	if (weak) {
+		notifyUpdated();
+	}
 }
 
 void Proxy::checkAdd(MsgId msgId, bool resolved) {
-	Expects(_type == Type::Reactions);
+	Expects(_type == Type::Reactions || _type == Type::PollVotes);
 
 	if (!_data) {
 		return;
 	}
-	auto &list = resolveList();
+	const auto &list = resolveList();
 	if (!list.loadedCount() || list.maxLoaded() <= msgId) {
 		return;
 	}
 	const auto history = _thread->owningHistory();
 	const auto peer = history->peer;
 	const auto item = peer->owner().message(peer, msgId);
-	if (item && item->hasUnreadReaction()) {
+	const auto matches = item
+		&& ((_type == Type::Reactions) ? item->hasUnreadReaction()
+			: item->hasUnreadPollVote());
+	if (matches) {
 		item->addToUnreadThings(AddType::Existing);
 	} else if (!item && !resolved) {
+		const auto type = _type;
 		peer->session().api().requestMessageData(peer, msgId, [=] {
-			history->unreadReactions().checkAdd(msgId, true);
+			if (type == Type::Reactions) {
+				history->unreadReactions().checkAdd(msgId, true);
+			} else {
+				history->unreadPollVotes().checkAdd(msgId, true);
+			}
 		});
 	}
 }
@@ -245,6 +287,7 @@ void Proxy::createData() {
 	if (_known) {
 		_data->mentions.setCount(0);
 		_data->reactions.setCount(0);
+		_data->pollVotes.setCount(0);
 	}
 }
 
@@ -254,6 +297,7 @@ List &Proxy::resolveList() {
 	switch (_type) {
 	case Type::Mentions: return _data->mentions;
 	case Type::Reactions: return _data->reactions;
+	case Type::PollVotes: return _data->pollVotes;
 	}
 	Unexpected("Unread things type in Proxy::resolveList.");
 }

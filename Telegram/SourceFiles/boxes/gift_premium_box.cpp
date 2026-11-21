@@ -39,7 +39,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 //#include "info/profile/info_profile_badge.h"
 //#include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
-#include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "mainwidget.h"
 #include "payments/payments_checkout_process.h"
@@ -72,9 +71,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/table_layout.h"
+#include "wallet/wallet_address.h"
+#include "wallet/wallet_content.h"
 #include "window/window_peer_menu.h" // ShowChooseRecipientBox.
 #include "window/window_session_controller.h"
 #include "styles/style_boxes.h"
+#include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
 #include "styles/style_giveaway.h"
 #include "styles/style_info.h"
@@ -199,6 +201,25 @@ using SpinnerState = Data::GiftUpgradeSpinner::State;
 			: st.tableValueMultiline
 			? *st.tableValueMultiline
 			: st::giveawayGiftCodeValueMultiline));
+}
+
+[[nodiscard]] object_ptr<Ui::FlatLabel> MakeOwnerDomainValue(
+		not_null<Ui::TableLayout*> table,
+		std::shared_ptr<ChatHelpers::Show> show,
+		const QString &domain) {
+	auto result = object_ptr<Ui::FlatLabel>(
+		table,
+		rpl::single(tr::link(domain)),
+		table->st().defaultValue);
+	const auto copy = Wallet::CopyTextCallback(
+		std::move(show),
+		domain,
+		tr::lng_gift_unique_address_copied(tr::now));
+	result->setClickHandlerFilter([=](const auto &...) {
+		copy();
+		return false;
+	});
+	return result;
 }
 
 [[nodiscard]] object_ptr<Ui::RpWidget> MakePriceWithChangePercentValue(
@@ -1128,7 +1149,7 @@ void GiveawayInfoBox(
 		: (rpl::producer<TextWithEntities>)(nullptr);
 
 	if (resultText) {
-		const auto &st = st::changePhoneDescription;
+		const auto &st = st::giveawayResultLabel;
 		const auto skip = st.style.font->height * 0.5;
 		auto label = object_ptr<Ui::FlatLabel>(
 			box.get(),
@@ -1141,7 +1162,7 @@ void GiveawayInfoBox(
 			object_ptr<Ui::PaddingWrap<Ui::FlatLabel>>(
 				box.get(),
 				std::move(label),
-				QMargins(0, skip, 0, skip)),
+				QMargins(skip, skip, skip, skip)),
 			style::al_justify);
 		result->paintRequest() | rpl::on_next([=] {
 			auto p = QPainter(result);
@@ -1280,9 +1301,7 @@ void GiveawayInfoBox(
 					tr::bold(channel->name()),
 					tr::rich));
 		} else if (info.tooEarlyDate) {
-			const auto channel = controller->session().data().channel(
-				info.adminChannelId);
-			text.append("\n\n").append((channel->isMegagroup()
+			text.append("\n\n").append((group
 				? tr::lng_prizes_how_no_joined_group
 				: tr::lng_prizes_how_no_joined)(
 					tr::now,
@@ -1374,15 +1393,6 @@ void ResolveGiveawayInfo(
 		peer,
 		messageId,
 		crl::guard(controller, show));
-}
-
-QString TonAddressUrl(
-		not_null<Main::Session*> session,
-		const QString &address) {
-	const auto prefix = session->appConfig().get<QString>(
-		u"ton_blockchain_explorer_url"_q,
-		u"https://tonviewer.com/"_q);
-	return prefix + address;
 }
 
 struct AddedUniqueDetails {
@@ -1556,18 +1566,18 @@ void AddStarGiftTable(
 				tr::lng_gift_unique_owner(),
 				rpl::single(TextWithEntities{ unique->ownerName }));
 		} else if (auto address = unique->ownerAddress; !address.isEmpty()) {
-			auto label = MakeMaybeMultilineTokenValue(table, address, st);
-			label->setClickHandlerFilter([=](const auto &...) {
-				TextUtilities::SetClipboardText(
-					TextForMimeData::Simple(FixupTransactionId(address)));
-				show->showToast(
-					tr::lng_gift_unique_address_copied(tr::now));
-				return false;
-			});
+			// WHY: the owner may come as a TON DNS name like "name.t.me",
+			// which must not be split into address groups.
 			AddTableRow(
 				table,
 				tr::lng_gift_unique_owner(),
-				std::move(label));
+				(Wallet::ParseAddress(address)
+					? Wallet::AddressValueLabel(
+						table,
+						show,
+						address,
+						st.tableValueAddress)
+					: MakeOwnerDomainValue(table, show, address)));
 		}
 
 		if (const auto hostId = PeerId(entry.bareGiftHostId)) {
@@ -2046,8 +2056,13 @@ void AddCreditsHistoryEntryTable(
 		label->setClickHandlerFilter([=](const auto &...) {
 			TextUtilities::SetClipboardText(
 				TextForMimeData::Simple(FixupTransactionId(entry.id)));
-			show->showToast(
-				tr::lng_credits_box_history_entry_id_copied(tr::now));
+			show->showToast({
+				.text = {
+					tr::lng_credits_box_history_entry_id_copied(tr::now),
+				},
+				.iconLottie = u"toast/copy"_q,
+				.iconLottieSize = st::toastLottieIconSize,
+			});
 			return false;
 		});
 		AddTableRow(
@@ -2247,8 +2262,13 @@ void AddChannelEarnTable(
 		label->setClickHandlerFilter([=](const auto &...) {
 			TextUtilities::SetClipboardText(
 				TextForMimeData::Simple(FixupTransactionId(entry.id)));
-			show->showToast(
-				tr::lng_credits_box_history_entry_id_copied(tr::now));
+			show->showToast({
+				.text = {
+					tr::lng_credits_box_history_entry_id_copied(tr::now),
+				},
+				.iconLottie = u"toast/copy"_q,
+				.iconLottieSize = st::toastLottieIconSize,
+			});
 			return false;
 		});
 		AddTableRow(

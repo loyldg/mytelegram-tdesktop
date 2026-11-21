@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_session_settings.h"
+#include "chat_helpers/spellchecker_locale_ids.h"
 
 #include "chat_helpers/tabbed_selector.h"
 #include "ui/widgets/fields/input_field.h"
@@ -35,18 +36,37 @@ SessionSettings::SessionSettings()
 
 QByteArray SessionSettings::serialize() const {
 	const auto autoDownload = _autoDownload.serialize();
-	auto size = sizeof(qint32) * 4
+	auto size = sizeof(qint32) // kVersionTag
+		+ sizeof(qint32) // kVersion
+		+ sizeof(qint32) // _selectorTab
+		+ sizeof(qint32) // _groupStickersSectionHidden size
 		+ _groupStickersSectionHidden.size() * sizeof(quint64)
-		+ sizeof(qint32) * 4
+		+ sizeof(qint32) // _supportSwitch
+		+ sizeof(qint32) // _supportFixChatsOrder
+		+ sizeof(qint32) // _supportTemplatesAutocomplete
+		+ sizeof(qint32) // _supportChatsTimeSlice
 		+ Serialize::bytearraySize(autoDownload)
-		+ sizeof(qint32) * 11
+		+ sizeof(qint32) // _supportAllSearchResults
+		+ sizeof(qint32) // _archiveCollapsed
+		+ sizeof(qint32) // _archiveInMainMenu
+		+ sizeof(qint32) // old _skipArchiveInSearch
+		+ sizeof(qint32) // old _mediaLastPlaybackPosition size
+		+ sizeof(qint32) // very very old _hiddenPinnedMessages size
+		+ sizeof(qint32) // _dialogsFiltersEnabled
+		+ sizeof(qint32) // _supportAllSilent
+		+ sizeof(qint32) // _photoEditorHintShowsCount
+		+ sizeof(qint32) // very old _hiddenPinnedMessages size
+		+ sizeof(qint32) // _mutePeriods size
 		+ (_mutePeriods.size() * sizeof(quint64))
-		+ sizeof(qint32) * 3
+		+ sizeof(qint32) // old _skipPremiumStickersSet
+		+ sizeof(qint32) // old _hiddenPinnedMessages size
+		+ sizeof(qint32) // _groupEmojiSectionHidden size
 		+ _groupEmojiSectionHidden.size() * sizeof(quint64)
-		+ sizeof(qint32) * 3
+		+ sizeof(qint32) // _lastNonPremiumLimitDownload
+		+ sizeof(qint32) // _lastNonPremiumLimitUpload
+		+ sizeof(qint32) // _hiddenPinnedMessages size
 		+ _hiddenPinnedMessages.size() * (sizeof(quint64) * 4)
-		+ sizeof(qint32)
-		+ _verticalSubsectionTabs.size() * sizeof(quint64)
+		+ sizeof(qint32) // legacy subsection tabs modes count
 		+ sizeof(qint32) // _ringtoneDefaultVolumes size
 		+ (_ringtoneDefaultVolumes.size()
 			* (0
@@ -61,14 +81,38 @@ QByteArray SessionSettings::serialize() const {
 		+ (_ratedTranscriptions.size() * sizeof(quint64))
 		+ sizeof(qint32); // _unreviewed size
 	for (const auto &auth : _unreviewed) {
-		size += sizeof(quint64) + sizeof(qint32) + sizeof(qint32)
+		if (auth.botId) {
+			continue;
+		}
+		size += sizeof(quint64)
+			+ sizeof(qint32)
+			+ sizeof(qint32)
 			+ Serialize::stringSize(auth.device)
 			+ Serialize::stringSize(auth.location);
 	}
 	size += sizeof(qint32); // _setupEmailState
 	size += sizeof(qint32) // _moderateCommonGroups size
 		+ (_moderateCommonGroups.size() * sizeof(qint32));
+	size += sizeof(qint32); // _disableSharingBoxShowsCount
+	size += sizeof(qint32) // _subsectionTabsModes size
+		+ _subsectionTabsModes.size() * (sizeof(quint64) + sizeof(qint32));
+	size += sizeof(qint32); // _phoneNumberHidden
+	size += sizeof(qint32); // _extraFavoriteReactions size
+	for (const auto &id : _extraFavoriteReactions) {
+		size += sizeof(quint64) + Serialize::stringSize(id.emoji());
+	}
+	size += sizeof(qint32); // _stashHintShowsCount
 	size += sizeof(qint32);
+	for (const auto &auth : _unreviewed) {
+		if (auth.botId) {
+			size += sizeof(quint64)
+				+ sizeof(quint64)
+				+ sizeof(qint32)
+				+ Serialize::stringSize(auth.device)
+				+ Serialize::stringSize(auth.location)
+				+ Serialize::stringSize(auth.botName);
+		}
+	}
 
 	auto result = QByteArray();
 	result.reserve(size);
@@ -91,7 +135,7 @@ QByteArray SessionSettings::serialize() const {
 			<< qint32(_supportAllSearchResults.current() ? 1 : 0)
 			<< qint32(_archiveCollapsed.current() ? 1 : 0)
 			<< qint32(_archiveInMainMenu.current() ? 1 : 0)
-			<< qint32(_skipArchiveInSearch.current() ? 1 : 0)
+			<< qint32(0) // old _skipArchiveInSearch
 			<< qint32(0) // old _mediaLastPlaybackPosition.size());
 			<< qint32(0) // very very old _hiddenPinnedMessages.size());
 			<< qint32(_dialogsFiltersEnabled ? 1 : 0)
@@ -120,10 +164,7 @@ QByteArray SessionSettings::serialize() const {
 				<< SerializePeerId(key.monoforumPeerId)
 				<< qint64(value.bare);
 		}
-		stream << qint32(_verticalSubsectionTabs.size());
-		for (const auto &peerId : _verticalSubsectionTabs) {
-			stream << SerializePeerId(peerId);
-		}
+		stream << qint32(0);
 		stream << qint32(_ringtoneDefaultVolumes.size());
 		for (const auto &[key, value] : _ringtoneDefaultVolumes) {
 			stream << uint8_t(key) << ushort(value);
@@ -140,8 +181,14 @@ QByteArray SessionSettings::serialize() const {
 		for (const auto &transcriptionId : _ratedTranscriptions) {
 			stream << quint64(transcriptionId);
 		}
-		stream << qint32(_unreviewed.size());
+		const auto bots = ranges::count_if(_unreviewed, [](const auto &auth) {
+			return auth.botId != 0;
+		});
+		stream << qint32(_unreviewed.size() - bots);
 		for (const auto &auth : _unreviewed) {
+			if (auth.botId) {
+				continue;
+			}
 			stream
 				<< quint64(auth.hash)
 				<< qint32(auth.unconfirmed ? 1 : 0)
@@ -155,18 +202,43 @@ QByteArray SessionSettings::serialize() const {
 			stream << qint32(filterId);
 		}
 		stream << qint32(_disableSharingBoxShowsCount);
+		stream << qint32(_subsectionTabsModes.size());
+		for (const auto &[peerId, mode] : _subsectionTabsModes) {
+			stream << SerializePeerId(peerId) << qint32(mode);
+		}
+		stream << qint32(_phoneNumberHidden.current() ? 1 : 0);
+		stream << qint32(_extraFavoriteReactions.size());
+		for (const auto &id : _extraFavoriteReactions) {
+			stream << quint64(id.custom()) << id.emoji();
+		}
+		stream << qint32(_stashHintShowsCount);
+		stream << qint32(bots);
+		for (const auto &auth : _unreviewed) {
+			if (auth.botId) {
+				stream
+					<< quint64(auth.botId)
+					<< quint64(auth.botAccessHash)
+					<< qint32(auth.date)
+					<< auth.device
+					<< auth.location
+					<< auth.botName;
+			}
+		}
 	}
 
 	Ensures(result.size() == size);
 	return result;
 }
 
-void SessionSettings::addFromSerialized(const QByteArray &serialized) {
+void SessionSettings::addFromSerialized(
+		const QByteArray &serialized,
+		int writerVersion) {
 	if (serialized.isEmpty()) {
 		return;
 	}
 
 	auto &app = Core::App().settings();
+	const auto appColumns = app.windowColumns();
 
 	QDataStream stream(serialized);
 	stream.setVersion(QDataStream::Qt_5_1);
@@ -183,9 +255,9 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	base::flat_set<PeerId> groupEmojiSectionHidden;
 	qint32 appThirdSectionInfoEnabled = 0;
 	qint32 legacySmallDialogsList = 0;
-	float64 appDialogsWidthRatio = app.dialogsWidthRatio(false);
-	int appThirdColumnWidth = app.thirdColumnWidth();
-	int appThirdSectionExtendedBy = app.thirdSectionExtendedBy();
+	float64 appDialogsWidthRatio = appColumns.dialogsWithChatWidthRatio;
+	int appThirdColumnWidth = appColumns.thirdColumnWidth;
+	int appThirdSectionExtendedBy = appColumns.thirdSectionExtendedBy;
 	qint32 appSendFilesWay = app.sendFilesWay().serialize();
 	qint32 legacyCallsPeerToPeer = qint32(0);
 	qint32 appSendSubmitWay = static_cast<qint32>(app.sendSubmitWay());
@@ -201,7 +273,7 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	qint32 archiveCollapsed = _archiveCollapsed.current() ? 1 : 0;
 	qint32 appNotifyAboutPinned = app.notifyAboutPinned() ? 1 : 0;
 	qint32 archiveInMainMenu = _archiveInMainMenu.current() ? 1 : 0;
-	qint32 skipArchiveInSearch = _skipArchiveInSearch.current() ? 1 : 0;
+	qint32 skipArchiveInSearch = 0;
 	qint32 legacyAutoplayGifs = 1;
 	qint32 appLoopAnimatedStickers = app.loopAnimatedStickers() ? 1 : 0;
 	qint32 appLargeEmoji = app.largeEmoji() ? 1 : 0;
@@ -214,7 +286,7 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	std::vector<int> appDictionariesEnabled;
 	qint32 appAutoDownloadDictionaries = app.autoDownloadDictionaries() ? 1 : 0;
 	base::flat_map<ThreadId, MsgId> hiddenPinnedMessages;
-	base::flat_set<PeerId> verticalSubsectionTabs;
+	base::flat_map<PeerId, qint32> subsectionTabsModes;
 	qint32 dialogsFiltersEnabled = _dialogsFiltersEnabled ? 1 : 0;
 	qint32 supportAllSilent = _supportAllSilent ? 1 : 0;
 	qint32 photoEditorHintShowsCount = _photoEditorHintShowsCount;
@@ -229,6 +301,9 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	qint32 setupEmailState = 0;
 	std::vector<int32> moderateCommonGroups;
 	qint32 disableSharingBoxShowsCount = 0;
+	qint32 phoneNumberHidden = 0;
+	std::vector<Data::ReactionId> extraFavoriteReactions;
+	qint32 stashHintShowsCount = 0;
 
 	stream >> versionTag;
 	if (versionTag == kVersionTag) {
@@ -547,7 +622,8 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 						"Bad data for SessionSettings::addFromSerialized()"));
 					return;
 				}
-				verticalSubsectionTabs.emplace(DeserializePeerId(peerId));
+				subsectionTabsModes.emplace(
+					DeserializePeerId(peerId), qint32(1));
 			}
 		}
 	}
@@ -665,6 +741,81 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	if (!stream.atEnd()) {
 		stream >> disableSharingBoxShowsCount;
 	}
+	if (!stream.atEnd()) {
+		auto count = qint32(0);
+		stream >> count;
+		if (stream.status() == QDataStream::Ok) {
+			for (auto i = 0; i != count; ++i) {
+				auto peerId = quint64();
+				auto mode = qint32(0);
+				stream >> peerId >> mode;
+				if (stream.status() != QDataStream::Ok) {
+					LOG(("App Error: "
+						"Bad data for SessionSettings::addFromSerialized()"));
+					return;
+				}
+				subsectionTabsModes.emplace(
+					DeserializePeerId(peerId), mode);
+			}
+		}
+	}
+	if (!stream.atEnd()) {
+		stream >> phoneNumberHidden;
+	}
+	if (!stream.atEnd()) {
+		auto count = qint32(0);
+		stream >> count;
+		if (stream.status() == QDataStream::Ok) {
+			for (auto i = 0; i != count; ++i) {
+				auto custom = quint64();
+				auto emoji = QString();
+				stream >> custom >> emoji;
+				if (stream.status() != QDataStream::Ok) {
+					LOG(("App Error: "
+						"Bad data for SessionSettings::addFromSerialized()"
+						"with extraFavoriteReactions"));
+					return;
+				}
+				if (custom) {
+					extraFavoriteReactions.push_back(
+						Data::ReactionId{ DocumentId(custom) });
+				} else if (!emoji.isEmpty()) {
+					extraFavoriteReactions.push_back(
+						Data::ReactionId{ emoji });
+				}
+			}
+		}
+	}
+	if (!stream.atEnd()) {
+		stream >> stashHintShowsCount;
+	}
+	if (!stream.atEnd()) {
+		auto count = qint32();
+		stream >> count;
+		if (count < 0 || count > stream.device()->bytesAvailable() / 32) {
+			LOG(("App Error: Bad unreviewed bots count in session settings"));
+			return;
+		}
+		for (auto i = 0; i != count; ++i) {
+			auto botId = quint64();
+			auto accessHash = quint64();
+			auto date = qint32();
+			auto auth = Data::UnreviewedAuth{ .unconfirmed = true };
+			stream
+				>> botId
+				>> accessHash
+				>> date
+				>> auth.device
+				>> auth.location
+				>> auth.botName;
+			auth.botId = botId;
+			auth.botAccessHash = accessHash;
+			auth.date = date;
+			if (botId) {
+				unreviewed.push_back(std::move(auth));
+			}
+		}
+	}
 	if (stream.status() != QDataStream::Ok) {
 		LOG(("App Error: "
 			"Bad data for SessionSettings::addFromSerialized()"));
@@ -703,7 +854,6 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	_supportAllSearchResults = (supportAllSearchResults == 1);
 	_archiveCollapsed = (archiveCollapsed == 1);
 	_archiveInMainMenu = (archiveInMainMenu == 1);
-	_skipArchiveInSearch = (skipArchiveInSearch == 1);
 	_hiddenPinnedMessages = std::move(hiddenPinnedMessages);
 	_dialogsFiltersEnabled = (dialogsFiltersEnabled == 1);
 	_supportAllSilent = (supportAllSilent == 1);
@@ -711,7 +861,7 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 	_mutePeriods = std::move(mutePeriods);
 	_lastNonPremiumLimitDownload = lastNonPremiumLimitDownload;
 	_lastNonPremiumLimitUpload = lastNonPremiumLimitUpload;
-	_verticalSubsectionTabs = std::move(verticalSubsectionTabs);
+	_subsectionTabsModes = std::move(subsectionTabsModes);
 	_ringtoneDefaultVolumes = std::move(ringtoneDefaultVolumes);
 	_ringtoneVolumes = std::move(ringtoneVolumes);
 	_ratedTranscriptions = std::move(ratedTranscriptions);
@@ -730,6 +880,9 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 
 	_moderateCommonGroups = std::move(moderateCommonGroups);
 	_disableSharingBoxShowsCount = disableSharingBoxShowsCount;
+	_phoneNumberHidden = (phoneNumberHidden == 1);
+	_extraFavoriteReactions = std::move(extraFavoriteReactions);
+	_stashHintShowsCount = stashHintShowsCount;
 
 	if (version < 2) {
 		app.setLastSeenWarningSeen(appLastSeenWarningSeen == 1);
@@ -756,6 +909,23 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 		app.setSpellcheckerEnabled(appSpellcheckerEnabled == 1);
 		app.setVideoPlaybackSpeedSerialized(appVideoPlaybackSpeed);
 		app.setVideoPipGeometry(appVideoPipGeometry);
+		const auto local = Spellchecker::LocalIdScheme();
+		const auto scheme = Spellchecker::LangIdSchemeForAppVersion(
+			writerVersion);
+		if (scheme != local) {
+			auto converted = std::vector<int>();
+			for (const auto id : appDictionariesEnabled) {
+				const auto value = Spellchecker::ConvertLangId(
+					id,
+					scheme,
+					local);
+				if (!value || ranges::contains(converted, value)) {
+					continue;
+				}
+				converted.push_back(value);
+			}
+			appDictionariesEnabled = std::move(converted);
+		}
 		app.setDictionariesEnabled(std::move(appDictionariesEnabled));
 		app.setAutoDownloadDictionaries(appAutoDownloadDictionaries == 1);
 		app.setTabbedSelectorSectionEnabled(appTabbedSelectorSectionEnabled == 1);
@@ -773,7 +943,7 @@ void SessionSettings::addFromSerialized(const QByteArray &serialized) {
 		case RectPart::BottomRight: app.setFloatPlayerCorner(uncheckedCorner); break;
 		}
 		app.setThirdSectionInfoEnabled(appThirdSectionInfoEnabled);
-		app.updateDialogsWidthRatio(appDialogsWidthRatio, false);
+		app.updateDialogsWidthRatio(appDialogsWidthRatio);
 		app.setThirdColumnWidth(appThirdColumnWidth);
 		app.setThirdSectionExtendedBy(appThirdSectionExtendedBy);
 	}
@@ -827,18 +997,6 @@ rpl::producer<bool> SessionSettings::archiveInMainMenuChanges() const {
 	return _archiveInMainMenu.changes();
 }
 
-void SessionSettings::setSkipArchiveInSearch(bool skip) {
-	_skipArchiveInSearch = skip;
-}
-
-bool SessionSettings::skipArchiveInSearch() const {
-	return _skipArchiveInSearch.current();
-}
-
-rpl::producer<bool> SessionSettings::skipArchiveInSearchChanges() const {
-	return _skipArchiveInSearch.changes();
-}
-
 MsgId SessionSettings::hiddenPinnedMessageId(
 		PeerId peerId,
 		MsgId topicRootId,
@@ -864,17 +1022,18 @@ void SessionSettings::setHiddenPinnedMessageId(
 	}
 }
 
-bool SessionSettings::verticalSubsectionTabs(PeerId peerId) const {
-	return _verticalSubsectionTabs.contains(peerId);
+qint32 SessionSettings::subsectionTabsMode(PeerId peerId) const {
+	const auto i = _subsectionTabsModes.find(peerId);
+	return (i != end(_subsectionTabsModes)) ? i->second : 0;
 }
 
-void SessionSettings::setVerticalSubsectionTabs(
+void SessionSettings::setSubsectionTabsMode(
 		PeerId peerId,
-		bool vertical) {
-	if (vertical) {
-		_verticalSubsectionTabs.emplace(peerId);
+		qint32 mode) {
+	if (mode) {
+		_subsectionTabsModes[peerId] = mode;
 	} else {
-		_verticalSubsectionTabs.remove(peerId);
+		_subsectionTabsModes.remove(peerId);
 	}
 }
 
@@ -900,6 +1059,20 @@ void SessionSettings::incrementDisableSharingBoxShown() {
 
 void SessionSettings::resetDisableSharingBoxShown() {
 	_disableSharingBoxShowsCount = 0;
+}
+
+bool SessionSettings::shouldShowStashHint() const {
+	return _stashHintShowsCount < kStashHintMaxShowsCount;
+}
+
+void SessionSettings::incrementStashHintShown() {
+	if (shouldShowStashHint()) {
+		_stashHintShowsCount++;
+	}
+}
+
+void SessionSettings::markStashHintUsed() {
+	_stashHintShowsCount = kStashHintMaxShowsCount;
 }
 
 std::vector<TimeId> SessionSettings::mutePeriods() const {
@@ -978,6 +1151,16 @@ void SessionSettings::setSetupEmailState(Data::SetupEmailState state) {
 
 Data::SetupEmailState SessionSettings::setupEmailState() const {
 	return _setupEmailState;
+}
+
+void SessionSettings::setExtraFavoriteReactions(
+		std::vector<Data::ReactionId> list) {
+	_extraFavoriteReactions = std::move(list);
+}
+
+auto SessionSettings::extraFavoriteReactions() const
+-> const std::vector<Data::ReactionId> & {
+	return _extraFavoriteReactions;
 }
 
 } // namespace Main

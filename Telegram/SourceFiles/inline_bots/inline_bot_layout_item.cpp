@@ -93,8 +93,43 @@ void ItemBase::layoutChanged() {
 std::unique_ptr<ItemBase> ItemBase::createLayout(
 		not_null<Context*> context,
 		std::shared_ptr<Result> result,
-		bool forceThumb) {
+		bool forceThumb,
+		std::optional<bool> gallery) {
 	using Type = Result::Type;
+
+	if (gallery.has_value()) {
+		if (!*gallery) {
+			// Force list mode: render gallery types as Article.
+			switch (result->_type) {
+			case Type::Photo:
+			case Type::Sticker:
+			case Type::Gif:
+				return std::make_unique<internal::Article>(
+					context,
+					std::move(result),
+					forceThumb);
+			default:
+				break;
+			}
+		} else {
+			// Force gallery mode: render list types as Thumbnail.
+			switch (result->_type) {
+			case Type::Article:
+			case Type::Geo:
+			case Type::Venue:
+			case Type::Video:
+			case Type::Audio:
+			case Type::File:
+			case Type::Contact:
+			case Type::Game:
+				return std::make_unique<internal::Thumbnail>(
+					context,
+					std::move(result));
+			default:
+				break;
+			}
+		}
+	}
 
 	switch (result->_type) {
 	case Type::Photo:
@@ -117,6 +152,14 @@ std::unique_ptr<ItemBase> ItemBase::createLayout(
 			context,
 			std::move(result),
 			forceThumb);
+	case Type::Widget: {
+		// The list-wide hint misses thumbnails first seen on later pages.
+		const auto withThumb = forceThumb || result->hasThumbDisplay();
+		return std::make_unique<internal::Article>(
+			context,
+			std::move(result),
+			withThumb);
+	}
 	case Type::Game:
 		return std::make_unique<internal::Game>(context, std::move(result));
 	case Type::Contact:

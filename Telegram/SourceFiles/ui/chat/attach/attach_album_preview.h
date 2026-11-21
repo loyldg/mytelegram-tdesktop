@@ -21,7 +21,6 @@ namespace Ui {
 struct PreparedFile;
 struct GroupMediaLayout;
 class AlbumThumbnail;
-class PopupMenu;
 
 class AlbumPreview final : public RpWidget {
 public:
@@ -30,8 +29,7 @@ public:
 		const style::ComposeControls &st,
 		gsl::span<Ui::PreparedFile> items,
 		const Text::MarkedContext &captionContext,
-		SendFilesWay way,
-		Fn<bool(int, AttachActionType)> actionAllowed);
+		SendFilesWay way);
 	~AlbumPreview();
 
 	void setSendWay(SendFilesWay way);
@@ -41,6 +39,8 @@ public:
 	[[nodiscard]] base::flat_set<int> collectSpoileredIndices();
 	[[nodiscard]] bool canHaveSpoiler(int index) const;
 	void toggleSpoilers(bool enabled);
+	void setSelectionMode(bool enabled);
+	void setSelected(int index, bool selected);
 	[[nodiscard]] std::vector<int> takeOrder();
 
 	[[nodiscard]] rpl::producer<int> thumbDeleted() const {
@@ -52,11 +52,8 @@ public:
 	[[nodiscard]] rpl::producer<int> thumbModified() const {
 		return _thumbModified.events();
 	}
-	[[nodiscard]] rpl::producer<int> thumbEditCoverRequested() const {
-		return _thumbEditCoverRequested.events();
-	}
-	[[nodiscard]] rpl::producer<int> thumbClearCoverRequested() const {
-		return _thumbClearCoverRequested.events();
+	[[nodiscard]] rpl::producer<int> thumbSelected() const {
+		return _thumbSelected.events();
 	}
 	[[nodiscard]] rpl::producer<> orderUpdated() const {
 		return _orderUpdated.events();
@@ -80,7 +77,6 @@ private:
 	void updateSize();
 	void updateFileRows();
 
-	AlbumThumbnail *thumbUnderCursor();
 	void deleteThumbByIndex(int index);
 	void changeThumbByIndex(int index);
 	void modifyThumbByIndex(int index);
@@ -89,6 +85,9 @@ private:
 		AttachButtonType type);
 
 	void switchToDrag();
+	[[nodiscard]] bool selectingByClick(
+		QMouseEvent *e,
+		not_null<AlbumThumbnail*> thumb) const;
 
 	void paintAlbum(Painter &p) const;
 	void paintPhotos(Painter &p, QRect clip) const;
@@ -104,12 +103,9 @@ private:
 	void cancelDrag();
 	void finishDrag();
 
-	void showContextMenu(not_null<AlbumThumbnail*> thumb, QPoint position);
-
 	const style::ComposeControls &_st;
 	const Text::MarkedContext _captionContext;
 	SendFilesWay _sendWay;
-	Fn<bool(int, AttachActionType)> _actionAllowed;
 	style::cursor _cursor = style::cur_default;
 	std::vector<int> _order;
 	std::vector<QSize> _itemsShownDimensions;
@@ -124,6 +120,8 @@ private:
 	AlbumThumbnail *_suggestedThumb = nullptr;
 	AlbumThumbnail *_paintedAbove = nullptr;
 	AlbumThumbnail *_pressedThumb = nullptr;
+	AlbumThumbnail *_selectPressedThumb = nullptr;
+	bool _selectionMode = false;
 	QPoint _draggedStartPosition;
 
 	base::Timer _dragTimer;
@@ -132,11 +130,8 @@ private:
 	rpl::event_stream<int> _thumbDeleted;
 	rpl::event_stream<int> _thumbChanged;
 	rpl::event_stream<int> _thumbModified;
-	rpl::event_stream<int> _thumbEditCoverRequested;
-	rpl::event_stream<int> _thumbClearCoverRequested;
+	rpl::event_stream<int> _thumbSelected;
 	rpl::event_stream<> _orderUpdated;
-
-	base::unique_qptr<PopupMenu> _menu;
 
 	mutable Animations::Simple _thumbsHeightAnimation;
 	mutable Animations::Simple _shrinkAnimation;

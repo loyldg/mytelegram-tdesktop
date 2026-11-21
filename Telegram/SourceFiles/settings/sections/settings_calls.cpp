@@ -115,8 +115,6 @@ void InitCaptureButton(
 		std::unique_ptr<Webrtc::DeviceResolver> deviceId;
 		std::unique_ptr<Webrtc::AudioInputTester> tester;
 		base::Timer timer;
-		Ui::Animations::Simple animation;
-		float level = 0.;
 	};
 	const auto level = container->add(
 		object_ptr<Ui::LevelMeter>(
@@ -127,11 +125,9 @@ void InitCaptureButton(
 	level->resize(QSize(0, st::defaultLevelMeter.height));
 
 	state->timer.setCallback([=] {
-		const auto was = state->level;
-		state->level = state->tester->getAndResetLevel();
-		state->animation.start([=] {
-			level->setValue(state->animation.value(state->level));
-		}, was, state->level, kMicTestAnimationDuration);
+		level->animateTo(
+			state->tester->getAndResetLevel(),
+			kMicTestAnimationDuration);
 	});
 	testingMicrophone->value() | rpl::on_next([=](bool testing) {
 		if (testing) {
@@ -144,7 +140,7 @@ void InitCaptureButton(
 			state->timer.callEach(kMicTestUpdateInterval);
 		} else {
 			state->timer.cancel();
-			state->animation.stop();
+			level->stopAnimation();
 			state->tester = nullptr;
 			state->deviceId = nullptr;
 		}
@@ -427,11 +423,9 @@ void BuildOtherSection(SectionBuilder &builder) {
 	builder.addSkip();
 }
 
-void BuildCallsSectionContent(SectionBuilder &builder) {
-	auto *testingMicrophone = builder.container()
-		? builder.container()->lifetime().make_state<rpl::variable<bool>>()
-		: nullptr;
-
+void BuildCallsSectionContent(
+		SectionBuilder &builder,
+		rpl::variable<bool> *testingMicrophone = nullptr) {
 	BuildOutputSection(builder);
 	BuildInputSection(builder, testingMicrophone);
 	BuildCallDevicesSection(builder);
@@ -672,7 +666,8 @@ void Calls::sectionSaveChanges(FnMut<void()> done) {
 void Calls::setupContent() {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
 
-	const SectionBuildMethod buildMethod = [](
+	const auto testingMicrophone = &_testingMicrophone;
+	const SectionBuildMethod buildMethod = [testingMicrophone](
 			not_null<Ui::VerticalLayout*> container,
 			not_null<Window::SessionController*> controller,
 			Fn<void(Type)> showOther,
@@ -686,7 +681,7 @@ void Calls::setupContent() {
 			.showOther = std::move(showOther),
 			.isPaused = isPaused,
 		});
-		BuildCallsSectionContent(builder);
+		BuildCallsSectionContent(builder, testingMicrophone);
 	};
 
 	build(content, buildMethod);

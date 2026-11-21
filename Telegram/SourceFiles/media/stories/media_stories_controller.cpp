@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/stories/media_stories_controller.h"
 
-#include "base/platform/base_platform_info.h"
 #include "base/power_save_blocker.h"
 #include "base/qt_signal_producer.h"
 #include "base/unixtime.h"
@@ -28,9 +27,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_stories.h"
+#include "editor/editor_weather.h"
 #include "history/view/controls/compose_controls_common.h"
 #include "history/view/reactions/history_view_reactions_strip.h"
 #include "history/view/history_view_paid_reaction_toast.h"
+#include "history/history_location_manager.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "media/stories/media_stories_caption_full_view.h"
@@ -61,7 +62,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "styles/style_chat_helpers.h" // defaultReportBox
 #include "styles/style_media_view.h"
-#include "styles/style_boxes.h" // UserpicButton
+#include "styles/style_userpic_button.h"
 
 #include <QtGui/QWindow>
 
@@ -138,13 +139,6 @@ struct SameDayRange {
 	return origin + QPoint(
 		int(base::SafeRound(acos * point.x() - asin * point.y())),
 		int(base::SafeRound(asin * point.x() + acos * point.y())));
-}
-
-[[nodiscard]] bool ResolveWeatherInCelsius() {
-	const auto saved = Core::App().settings().weatherInCelsius();
-	return saved.value_or(!ranges::contains(
-		std::array{ u"US"_q, u"BS"_q, u"KY"_q, u"LR"_q, u"BZ"_q },
-		Platform::SystemCountry().toUpper()));
 }
 
 } // namespace
@@ -266,7 +260,6 @@ void Controller::Unsupported::setup(not_null<PeerData*> peer) {
 		wrap,
 		tr::lng_update_telegram(),
 		st::storiesUnsupportedUpdate);
-	_button->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
 	_button->show();
 
 	rpl::combine(
@@ -311,7 +304,7 @@ Controller::Controller(not_null<Delegate*> delegate)
 	[=](not_null<Calls::GroupCall*> call) {
 		return _videoStreamCall.get() == call;
 	}))
-, _weatherInCelsius(ResolveWeatherInCelsius()){
+, _weatherInCelsius(Editor::WeatherInCelsius()){
 	initLayout();
 
 	using namespace rpl::mappers;
@@ -1141,6 +1134,10 @@ float64 Controller::currentVolume() const {
 	return Core::App().settings().videoVolume();
 }
 
+rpl::producer<float64> Controller::volumeChanges() const {
+	return Core::App().settings().videoVolumeChanges();
+}
+
 void Controller::toggleVolume() {
 	_delegate->storiesVolumeToggle();
 }
@@ -1427,7 +1424,7 @@ void Controller::checkWaitingFor() {
 	Expects(shown());
 
 	const auto peer = shownPeer();
-	auto &stories = peer->owner().stories();
+	const auto &stories = peer->owner().stories();
 	const auto maybe = stories.lookup(_waitingForId);
 	if (!maybe) {
 		if (maybe.error() == Data::NoStory::Deleted) {
@@ -1555,7 +1552,7 @@ Fn<void(Data::StoryViews)> Controller::viewsGotMoreCallback() {
 	return crl::guard(&_viewsLoadGuard, [=](Data::StoryViews result) {
 		if (_viewsSlice.list.empty()) {
 			const auto peer = shownPeer();
-			auto &stories = peer->owner().stories();
+			const auto &stories = peer->owner().stories();
 			if (const auto maybeStory = stories.lookup(_shown)) {
 				if (peer->isChannel()) {
 					_viewsSlice = (*maybeStory)->channelReactionsList();
@@ -1720,7 +1717,7 @@ void Controller::refreshViewsFromData() {
 	Expects(shown());
 
 	const auto peer = shownPeer();
-	auto &stories = peer->owner().stories();
+	const auto &stories = peer->owner().stories();
 	const auto maybeStory = stories.lookup(_shown);
 	const auto check = peer->isSelf()
 		|| CanViewReactionsFor(peer);
@@ -2046,6 +2043,10 @@ Ui::Toast::Config PrepareTogglePinToast(
 					tr::now,
 					lt_count,
 					count))) },
+		.iconLottie = pin
+			? u"toast/pin"_q
+			: u"toast/unpin"_q,
+		.iconLottieSize = st::toastLottieIconSize,
 		.st = &st::storiesActionToast,
 		.duration = (pin
 			? Data::Stories::kInProfileToastDuration

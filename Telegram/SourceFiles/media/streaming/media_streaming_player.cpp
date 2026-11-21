@@ -62,8 +62,10 @@ void SaveValidVideoInformation(
 
 	SaveValidStateInformation(to.state, std::move(from.state));
 	to.size = from.size;
+	to.realSize = from.realSize;
 	to.cover = std::move(from.cover);
 	to.rotation = from.rotation;
+	to.fps = from.fps;
 	to.alpha = from.alpha;
 }
 
@@ -97,7 +99,8 @@ void Player::checkNextFrameRender() {
 	const auto now = crl::now();
 	if (now < _nextFrameTime) {
 		if (!_renderFrameTimer.isActive()) {
-			_renderFrameTimer.callOnce(_nextFrameTime - now);
+			_renderFrameTimer.callOnce(
+				std::min(_nextFrameTime - now, kDurationMax - 1));
 		}
 	} else {
 		_renderFrameTimer.cancel();
@@ -530,6 +533,7 @@ void Player::fail(Error error) {
 
 void Player::play(const PlaybackOptions &options) {
 	Expects(options.speed >= kSpeedMin && options.speed <= kSpeedMax);
+	Expects(options.volume >= 0. && options.volume <= 1.);
 
 	// Looping video with audio is not supported for now.
 	Expects(!options.loop || (options.mode != Mode::Both));
@@ -855,6 +859,17 @@ void Player::setSpeed(float64 speed) {
 			if (_video) {
 				_video->setSpeed(speed);
 			}
+		}
+	}
+}
+
+void Player::setVolume(float64 volume) {
+	Expects(volume >= 0. && volume <= 1.);
+
+	if (_options.volume != volume) {
+		_options.volume = volume;
+		if (active() && _audio) {
+			_audio->setVolume(volume);
 		}
 	}
 }

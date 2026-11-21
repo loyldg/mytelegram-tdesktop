@@ -100,7 +100,8 @@ std::optional<MTPMessageReplyHeader> PrepareLogReply(
 					| Flag::f_quote
 					| Flag::f_quote_entities
 					| Flag::f_quote_offset
-					| Flag::f_quote_text;
+					| Flag::f_quote_text
+					| Flag::f_quote_rich;
 				return MTP_messageReplyHeader(
 					MTP_flags((data.vflags().v & ~removeFlags)
 						| Flag::f_reply_to_msg_id),
@@ -112,7 +113,9 @@ std::optional<MTPMessageReplyHeader> PrepareLogReply(
 					MTPstring(), // quote_text
 					MTPVector<MTPMessageEntity>(), // quote_entities
 					MTPint(), // quote_offset
-					MTPint()); // todo_item_id
+					MTPint(), // todo_item_id
+					MTPbytes(), // poll_option
+					MTPVector<MTPRichText>()); // quote_rich
 			}
 		}
 		return {};
@@ -178,6 +181,9 @@ MTPMessage PrepareLogMessage(const MTPMessage &message, TimeId newDate) {
 			data.vfwd_from() ? *data.vfwd_from() : MTPMessageFwdHeader(),
 			MTP_long(data.vvia_bot_id().value_or_empty()),
 			MTP_long(data.vvia_business_bot_id().value_or_empty()),
+			(data.vguestchat_via_from()
+				? *data.vguestchat_via_from()
+				: MTPPeer()),
 			reply.value_or(MTPMessageReplyHeader()),
 			MTP_int(newDate),
 			data.vmessage(),
@@ -202,7 +208,8 @@ MTPMessage PrepareLogMessage(const MTPMessage &message, TimeId newDate) {
 			MTP_long(data.vpaid_message_stars().value_or_empty()),
 			MTPSuggestedPost(),
 			MTPint(), // schedule_repeat_period
-			MTPstring()); // summary_from_language
+			MTPstring(), // summary_from_language
+			data.vrich_message() ? *data.vrich_message() : MTPRichMessage());
 	});
 }
 
@@ -221,12 +228,17 @@ uint64 MediaId(const MTPMessage &message) {
 	if (!MediaCanHaveCaption(message)) {
 		return 0;
 	}
-	const auto &media = message.c_message().vmedia();
-	return media
-		? v::match(
-			Data::GetFileReferences(*media).data.begin()->first,
-			[](const auto &d) { return d.id; })
-		: 0;
+	const auto media = message.c_message().vmedia();
+	if (!media) {
+		return 0;
+	}
+	const auto references = Data::GetFileReferences(*media);
+	if (references.data.empty()) {
+		return 0;
+	}
+	return v::match(
+		references.data.begin()->first,
+		[](const auto &data) { return data.id; });
 }
 
 TextWithEntities ExtractEditedText(
@@ -294,6 +306,10 @@ TextWithEntities GenerateAdminChangeText(
 		{ Flag::ManageCall, tr::lng_admin_log_admin_manage_calls },
 		{ Flag::ManageDirect, tr::lng_admin_log_admin_manage_direct },
 		{ Flag::ManageRanks, tr::lng_admin_log_admin_manage_ranks },
+		{
+			Flag::ManageWelcomeMessages,
+			tr::lng_admin_log_admin_manage_welcome_messages,
+		},
 		{ Flag::AddAdmins, tr::lng_admin_log_admin_add_admins },
 		{ Flag::Anonymous, tr::lng_admin_log_admin_remain_anonymous },
 	};
@@ -336,6 +352,7 @@ QString GeneratePermissionsChangeText(
 			| Flag::SendInline
 			| Flag::SendGames, tr::lng_admin_log_banned_send_stickers },
 		{ Flag::EmbedLinks, tr::lng_admin_log_banned_embed_links },
+		{ Flag::SendReactions, tr::lng_admin_log_banned_send_reactions },
 		{ Flag::SendPolls, tr::lng_admin_log_banned_send_polls },
 		{ Flag::ChangeInfo, tr::lng_admin_log_admin_change_info },
 		{ Flag::AddParticipants, tr::lng_admin_log_admin_invite_users },
@@ -742,14 +759,15 @@ TextWithEntities GenerateDefaultBannedRightsChangeText(
 		not_null<ChannelData*> channel,
 		const MTPForumTopic &topic) {
 	return topic.match([&](const MTPDforumTopic &data) {
+		const auto url = u"https://t.me/c/%1/%2"_q.arg(
+			peerToChannel(channel->id).bare).arg(
+				data.vid().v);
 		return tr::link(
 			Data::ForumTopicIconWithTitle(
 				data.vid().v,
 				data.vicon_emoji_id().value_or_empty(),
 				qs(data.vtitle())),
-			u"internal:url:https://t.me/c/%1/%2"_q.arg(
-				peerToChannel(channel->id).bare).arg(
-					data.vid().v));
+			UrlClickHandler::EncodeInternalWrappedUrl(url));
 	}, [](const MTPDforumTopicDeleted &) {
 		return TextWithEntities{ u"Deleted"_q };
 	});
@@ -773,8 +791,18 @@ OwnedItem::OwnedItem(OwnedItem &&other)
 }
 
 OwnedItem &OwnedItem::operator=(OwnedItem &&other) {
-	_data = base::take(other._data);
-	_view = base::take(other._view);
+	if (this != &other) {
+		// destroy() is synchronous and fires itemRemoved, so both members
+		// must already hold the incoming values when it runs. Assigning
+		// _view also destroys the outgoing view, which ~Element requires
+		// to happen before the item it points to is destroyed.
+		const auto old = base::take(_data);
+		_data = base::take(other._data);
+		_view = base::take(other._view);
+		if (old) {
+			old->destroy();
+		}
+	}
 	return *this;
 }
 
@@ -1099,12 +1127,40 @@ void GenerateItems(
 				tr::lng_admin_log_empty_text(tr::now));
 		}
 
+		auto prevPhoto = (PhotoData*)nullptr;
+		auto prevDocument = (DocumentData*)nullptr;
+		if (changedMedia
+			&& action.vprev_message().type() == mtpc_message) {
+			const auto &prev = action.vprev_message().c_message();
+			if (const auto media = prev.vmedia()) {
+				media->match([&](const MTPDmessageMediaPhoto &data) {
+					if (const auto photo = data.vphoto()) {
+						photo->match([&](const MTPDphoto &fields) {
+							prevPhoto = history->owner().processPhoto(fields);
+						}, [](const MTPDphotoEmpty &) {
+						});
+					}
+				}, [&](const MTPDmessageMediaDocument &data) {
+					if (const auto document = data.vdocument()) {
+						document->match([&](const MTPDdocument &fields) {
+							prevDocument = history->owner().processDocument(
+								fields);
+						}, [](const MTPDdocumentEmpty &) {
+						});
+					}
+				}, [](const auto &) {
+				});
+			}
+		}
+
 		body->addLogEntryOriginal(
 			id,
 			(canHaveCaption
 				? tr::lng_admin_log_previous_caption
 				: tr::lng_admin_log_previous_message)(tr::now),
-			oldValue);
+			oldValue,
+			prevPhoto,
+			prevDocument);
 		addPart(body, sentDate, realId);
 	};
 
@@ -1346,14 +1402,11 @@ void GenerateItems(
 	const auto createChangeLocation = [&](const LogLocation &action) {
 		action.vnew_value().match([&](const MTPDchannelLocation &data) {
 			const auto address = qs(data.vaddress());
-			const auto link = data.vgeo_point().match([&](
-					const MTPDgeoPoint &data) {
-				return tr::link(
-					address,
-					LocationClickHandler::Url(Data::LocationPoint(data)));
-			}, [&](const MTPDgeoPointEmpty &) {
-				return TextWithEntities{ .text = address };
-			});
+			const auto point = Data::LocationPoint::FromMTP(
+				data.vgeo_point());
+			const auto link = point
+				? tr::link(address, LocationClickHandler::Url(*point))
+				: tr::marked(address);
 			const auto text = tr::lng_admin_log_changed_location_chat(
 				tr::now,
 				lt_from,
@@ -1941,7 +1994,7 @@ void GenerateItems(
 		const auto nextColor = (now.type() == mtpc_peerColor)
 			? now.c_peerColor().vcolor()
 			: tl::conditional<MTPint>();
-		if (prevColor != nextColor) {
+		if (prevColor.value_or(-1) != nextColor.value_or(-1)) {
 			const auto wrap = [&](tl::conditional<MTPint> value) {
 				return value
 					? value->v

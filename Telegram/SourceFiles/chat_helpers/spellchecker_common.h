@@ -19,6 +19,7 @@ class Session;
 namespace Spellchecker {
 
 struct Dict : public Storage::CloudBlob::Blob {
+	QString channel;
 };
 
 int64 GetDownloadSize(int id);
@@ -27,12 +28,16 @@ MTP::DedicatedLoader::Location GetDownloadLocation(int id);
 [[nodiscard]] QString DictionariesPath();
 [[nodiscard]] QString DictPathByLangId(int langId);
 bool UnpackDictionary(const QString &path, int langId);
+[[nodiscard]] bool DictionaryDownloaded(int langId);
+[[nodiscard]] bool IsSystemDictionary(int langId);
 [[nodiscard]] bool DictionaryExists(int langId);
 bool RemoveDictionary(int langId);
 [[nodiscard]] bool IsEn(int langId);
 
-bool WriteDefaultDictionary();
 std::vector<Dict> Dictionaries();
+rpl::producer<> DictionariesChanged();
+[[nodiscard]] std::vector<Dict> DictionariesFromSystem();
+void RefreshDictionariesManifest(not_null<Main::Session*> session);
 
 void Start(not_null<Main::Session*> session);
 [[nodiscard]] rpl::producer<QString> ButtonManageDictsState(

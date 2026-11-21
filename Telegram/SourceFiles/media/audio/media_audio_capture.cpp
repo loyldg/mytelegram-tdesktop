@@ -28,7 +28,7 @@ constexpr auto kCaptureFadeInDuration = crl::time(300);
 constexpr auto kCaptureBufferSlice = 256 * 1024;
 constexpr auto kCaptureUpdateDelta = crl::time(100);
 
-Instance *CaptureInstance = nullptr;
+auto CaptureInstance = (Instance*)nullptr;
 
 bool ErrorHappened(ALCdevice *device) {
 	ALenum errCode;
@@ -66,13 +66,13 @@ bool ErrorHappened(ALCdevice *device) {
 		}
 
 		auto sum = std::accumulate(peaks.cbegin(), peaks.cend(), 0LL);
-		peak = qMax(int32(sum * 1.8 / peaks.size()), 2500);
+		peak = std::max(int32(sum * 1.8 / peaks.size()), 2500);
 
 		waveform.resize(peaks.size());
 		for (int32 i = 0, l = peaks.size(); i != l; ++i) {
-			waveform[i] = char(qMin(
+			waveform[i] = char(std::min(
 				31U,
-				uint32(qMin(peaks.at(i), peak)) * 31 / peak));
+				uint32(std::min(peaks.at(i), peak)) * 31 / peak));
 		}
 	}
 	return waveform;
@@ -244,7 +244,9 @@ struct Instance::Inner::Private {
 	static int ReadData(void *opaque, uint8_t *buf, int buf_size) {
 		auto l = reinterpret_cast<Private*>(opaque);
 
-		int32 nbytes = qMin(l->data.size() - l->dataPos, int32(buf_size));
+		int32 nbytes = std::min(
+			static_cast<int32>(l->data.size()) - l->dataPos,
+			buf_size);
 		if (nbytes <= 0) {
 			return AVERROR_EOF;
 		}
@@ -356,8 +358,8 @@ bool Instance::Inner::initializeFFmpeg() {
 	d->ioContext = avio_alloc_context(d->ioBuffer, FFmpeg::kAVBlockSize, 1, static_cast<void*>(d.get()), &Private::ReadData, &Private::WriteData, &Private::SeekData);
 	int res = 0;
 	char err[AV_ERROR_MAX_STRING_SIZE] = { 0 };
-	const AVOutputFormat *fmt = nullptr;
-	void *i = nullptr;
+	auto fmt = (const AVOutputFormat*)nullptr;
+	auto i = (void*)nullptr;
 	while ((fmt = av_muxer_iterate(&i))) {
 		if (fmt->name == u"opus"_q) {
 			break;
@@ -511,7 +513,7 @@ void Instance::Inner::stop(Fn<void(Result&&)> callback) {
 			float64 coef = 1. / fadeSamples, fadedFrom = 0;
 			for (short *ptr = ((short*)_captured.data()) + capturedSamples, *end = ptr - fadeSamples; ptr != end; ++fadedFrom) {
 				--ptr;
-				*ptr = qRound(fadedFrom * coef * *ptr);
+				*ptr = int(base::SafeRound(fadedFrom * coef * *ptr));
 			}
 			if (capturedSamples % d->srcSamples) {
 				int32 s = _captured.size();
@@ -663,9 +665,12 @@ void Instance::Inner::process() {
 		auto levelindex = d->fullSamples + static_cast<int>(s / sizeof(short));
 		for (auto ptr = (const short*)(_captured.constData() + s), end = (const short*)(_captured.constData() + news); ptr < end; ++ptr, ++levelindex) {
 			if (levelindex > skipSamples) {
-				uint16 value = qAbs(*ptr);
+				uint16 value = std::abs(int(*ptr));
 				if (levelindex < skipSamples + fadeSamples) {
-					value = qRound(value * float64(levelindex - skipSamples) / fadeSamples);
+					const auto faded = value
+						* float64(levelindex - skipSamples)
+						/ fadeSamples;
+					value = int(base::SafeRound(faded));
 				}
 				if (d->levelMax < value) {
 					d->levelMax = value;
@@ -718,20 +723,26 @@ bool Instance::Inner::processFrame(int32 offset, int32 framesize) {
 	auto skipSamples = static_cast<int>(kCaptureSkipDuration * kCaptureFrequency / 1000);
 	auto fadeSamples = static_cast<int>(kCaptureFadeInDuration * kCaptureFrequency / 1000);
 	if (d->fullSamples < skipSamples + fadeSamples) {
-		int32 fadedCnt = qMin(samplesCnt, skipSamples + fadeSamples - d->fullSamples);
+		int32 fadedCnt = std::min(
+			samplesCnt,
+			skipSamples + fadeSamples - d->fullSamples);
 		float64 coef = 1. / fadeSamples, fadedFrom = d->fullSamples - skipSamples;
-		short *ptr = srcSamplesDataChannel, *zeroEnd = ptr + qMin(samplesCnt, qMax(0, skipSamples - d->fullSamples)), *end = ptr + fadedCnt;
+		short *ptr = srcSamplesDataChannel, *zeroEnd = ptr
+			+ std::min(
+				samplesCnt,
+				std::max(0, skipSamples - d->fullSamples)), *end = ptr
+			+ fadedCnt;
 		for (; ptr != zeroEnd; ++ptr, ++fadedFrom) {
 			*ptr = 0;
 		}
 		for (; ptr != end; ++ptr, ++fadedFrom) {
-			*ptr = qRound(fadedFrom * coef * *ptr);
+			*ptr = int(base::SafeRound(fadedFrom * coef * *ptr));
 		}
 	}
 
 	d->waveform.reserve(d->waveform.size() + (samplesCnt / d->waveformEach) + 1);
 	for (short *ptr = srcSamplesDataChannel, *end = ptr + samplesCnt; ptr != end; ++ptr) {
-		uint16 value = qAbs(*ptr);
+		uint16 value = std::abs(int(*ptr));
 		if (d->waveformPeak < value) {
 			d->waveformPeak = value;
 		}

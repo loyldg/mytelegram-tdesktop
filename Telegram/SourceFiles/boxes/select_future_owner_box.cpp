@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_chat_participants.h"
 #include "api/api_cloud_password.h"
-#include "apiwrap.h"
 #include "base/unixtime.h"
 #include "boxes/filters/edit_filter_chats_list.h"
 #include "boxes/passcode_box.h"
@@ -255,7 +254,8 @@ void LegacyParticipantsController::loadMoreRows() {
 void SelectFutureOwnerbox(
 		not_null<Ui::GenericBox*> box,
 		not_null<PeerData*> peer,
-		not_null<UserData*> user) {
+		not_null<UserData*> user,
+		Fn<void()> leaveChat) {
 	const auto content = box->verticalLayout();
 	const auto channel = peer->asChannel();
 	const auto chat = peer->asChat();
@@ -345,9 +345,9 @@ void SelectFutureOwnerbox(
 			st::attentionBoxButton),
 		st::boxRowPadding,
 		style::al_justify);
-	leave->setClickedCallback([=, revoke = false] {
-		peer->session().api().deleteConversation(peer, revoke);
+	leave->setClickedCallback([=] {
 		box->closeBox();
+		leaveChat();
 	});
 	select->setClickedCallback([=] {
 		const auto window = Core::App().findWindow(box);
@@ -456,9 +456,14 @@ void SelectFutureOwnerbox(
 				) | rpl::filter_size() | rpl::on_next([=](QSize s) {
 					state->noLists->setMinimalHeight(s.height() / 3);
 					state->noLists->resizeToWidth(s.width() / 3 * 2);
+				}, state->noLists->lifetime());
+				rpl::combine(
+					selectBox->sizeValue(),
+					state->noLists->sizeValue()
+				) | rpl::on_next([=](QSize outer, QSize inner) {
 					state->noLists->moveToLeft(
-						(s.width() - state->noLists->width()) / 2,
-						(s.height() - state->noLists->height()) / 2);
+						(outer.width() - inner.width()) / 2,
+						(outer.height() - inner.height()) / 2);
 				}, state->noLists->lifetime());
 				crl::on_main(state->noLists.get(), [=] {
 					state->noLists->animate();
@@ -477,8 +482,6 @@ void SelectFutureOwnerbox(
 						tr::lng_select_next_owner_box_confirm(),
 						tr::lng_close()),
 					st::defaultActiveButton);
-				button->setTextTransform(
-					Ui::RoundButton::TextTransform::NoTransform);
 				const auto raw = button.data();
 				rpl::combine(
 					state->selectionChanges.events() | rpl::map_to(0),
@@ -501,11 +504,10 @@ void SelectFutureOwnerbox(
 							user,
 							selectBox->uiShow(),
 							[=](std::shared_ptr<Ui::Show> show) {
-								const auto revoke = false;
-								peer->session().api().deleteConversation(
-									peer,
-									revoke);
+								// The calls below may destroy this lambda.
+								const auto leave = leaveChat;
 								show->hideLayer();
+								leave();
 							})->start();
 					}
 				});
@@ -523,7 +525,6 @@ void SelectFutureOwnerbox(
 	});
 	for (const auto &b : { select, cancel, leave }) {
 		b->setFullRadius(true);
-		b->setTextTransform(Ui::RoundButton::TextTransform::NoTransform);
 	}
 	box->setStyle(st::futureOwnerBox);
 }

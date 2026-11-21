@@ -63,7 +63,8 @@ public:
 	}
 
 	QString accessibilityValue() const override {
-		const auto percent = std::clamp(qRound(_value * 100.), 0, 100);
+		const auto rounded = int(base::SafeRound(_value * 100.));
+		const auto percent = std::clamp(rounded, 0, 100);
 		return QString::number(percent) + '%';
 	}
 
@@ -236,26 +237,37 @@ public:
 		});
 	}
 
+	enum class DividerStyle : uchar {
+		Marks,
+		Gaps,
+	};
+
 	void setColorOverrides(ColorOverrides overrides);
 	void addDivider(float64 atValue, const QSize &size);
+	void clearDividers();
+	void setDividerStyle(DividerStyle style);
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
 
 private:
 	struct Divider {
-		const float64 atValue;
+		const float64 atValue = 0.;
 		const QSize size;
 	};
 
 	QSize getSeekDecreaseSize() const override;
 	float64 getOverDuration() const override;
+	void rebuildDividerExclusion();
 
 	const style::MediaSlider &_st;
 	bool _alwaysDisplayMarker = false;
 	bool _paintDisabled = false;
 
 	std::vector<Divider> _dividers;
+	DividerStyle _dividerStyle = DividerStyle::Marks;
+	QRegion _dividerExclusion;
+	QSize _dividerExclusionSize;
 	ColorOverrides _overrides;
 
 };

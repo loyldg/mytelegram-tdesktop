@@ -23,6 +23,7 @@ enum class ChatDataFlag {
 	CallNotEmpty = (1 << 6),
 	CanSetUsername = (1 << 7),
 	NoForwards = (1 << 8),
+	HasWelcomeMessages = (1 << 9),
 };
 inline constexpr bool is_flag_type(ChatDataFlag) { return true; };
 using ChatDataFlags = base::flags<ChatDataFlag>;
@@ -92,6 +93,9 @@ public:
 	}
 	[[nodiscard]] bool isMigrated() const {
 		return (_migratedTo != nullptr);
+	}
+	[[nodiscard]] bool hasWelcomeMessages() const {
+		return flags() & ChatDataFlag::HasWelcomeMessages;
 	}
 
 	[[nodiscard]] ChatAdminRightsInfo defaultAdminRights(
@@ -179,7 +183,7 @@ public:
 	std::deque<not_null<UserData*>> lastAuthors;
 	base::flat_set<not_null<PeerData*>> markupSenders;
 	base::flat_map<UserId, QString> memberRanks;
-	int botStatus = 0; // -1 - no bots, 0 - unknown, 1 - one bot, that sees all history, 2 - other
+	Data::BotStatus botStatus = Data::BotStatus::Unknown;
 
 private:
 	Flags _flags;

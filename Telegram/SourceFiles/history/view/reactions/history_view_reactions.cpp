@@ -445,14 +445,6 @@ void InlineList::flipToRight() {
 	}
 }
 
-int InlineList::placeAndResizeGetHeight(QRect available) {
-	const auto result = resizeGetHeight(available.width());
-	for (auto &button : _buttons) {
-		button.geometry.translate(available.x(), 0);
-	}
-	return result;
-}
-
 void InlineList::paint(
 		Painter &p,
 		const PaintContext &context,
@@ -627,7 +619,7 @@ void InlineList::paint(
 			p.setOpacity(1.);
 		}
 	}
-	if (!animations.empty()) {
+	if (!animations.empty() && context.reactionInfo) {
 		const auto now = context.now;
 		context.reactionInfo->effectPaint = [
 			now,
@@ -839,24 +831,8 @@ void InlineList::animate(
 
 void InlineList::resolveUserpicsImage(const Button &button) const {
 	const auto userpics = button.userpics.get();
-	const auto regenerate = [&] {
-		if (!userpics) {
-			return false;
-		} else if (userpics->image.isNull()) {
-			return true;
-		}
-		for (auto &entry : userpics->list) {
-			const auto peer = entry.peer;
-			auto &view = entry.view;
-			const auto wasView = view.cloud.get();
-			if (peer->userpicUniqueKey(view) != entry.uniqueKey
-				|| view.cloud.get() != wasView) {
-				return true;
-			}
-		}
-		return false;
-	}();
-	if (!regenerate) {
+	if (!userpics
+		|| !NeedRegenerateUserpics(userpics->image, userpics->list)) {
 		return;
 	}
 	GenerateUserpicsInRow(

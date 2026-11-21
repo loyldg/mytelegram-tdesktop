@@ -30,6 +30,9 @@ private:
 		bool semiTransparent,
 		bool fillTransparentBackground,
 		int index = 0) override;
+	[[nodiscard]] const QImage &scaledStaticContent(
+		const QImage &image,
+		QSizeF size);
 	void paintTransformedImage(
 		const QImage &image,
 		QRect rect,
@@ -43,6 +46,8 @@ private:
 	void paintThemePreview(QRect outer) override;
 	void paintDocumentBubble(QRect outer, QRect icon) override;
 	void paintSaveMsg(QRect outer) override;
+	void paintChapter(QRect outer) override;
+	void paintSpeedBoost(QRect outer) override;
 	void paintControlsStart() override;
 	void paintControl(
 		Over control,
@@ -74,6 +79,9 @@ private:
 	QRect _clipOuter;
 
 	QImage _overControlImage;
+
+	QImage _staticContentScaled;
+	qint64 _staticContentScaledKey = 0;
 
 	QImage _topShadowCache;
 	QColor _topShadowColor;

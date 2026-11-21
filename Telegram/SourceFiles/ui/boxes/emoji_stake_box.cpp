@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "base/object_ptr.h"
 #include "chat_helpers/stickers_lottie.h"
+#include "core/click_handler_types.h"
 #include "data/components/credits.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_document.h"
@@ -25,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/ton_common.h"
 #include "ui/text/custom_emoji_helper.h"
 #include "ui/text/custom_emoji_text_badge.h"
+#include "ui/text/text_custom_emoji.h"
 #include "ui/text/text_lottie_custom_emoji.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/fields/input_field.h"
@@ -336,10 +338,15 @@ void InsufficientTonBox(
 	label->resizeToWidth(
 		st::boxWidth - st::boxRowPadding.left() - st::boxRowPadding.right());
 
-	const auto url = tr::lng_suggest_low_ton_fragment_url(tr::now);
 	const auto button = box->addButton(
 		tr::lng_suggest_low_ton_fragment(),
-		[=] { UrlClickHandler::Open(url); });
+		[=] {
+			HiddenUrlClickHandler::OpenTranslated(
+				tr::lng_suggest_low_ton_fragment_url,
+				QVariant::fromValue(ClickHandlerContext{
+					.show = box->uiShow(),
+				}));
+		});
 	const auto buttonWidth = st::boxWidth
 		- rect::m::sum::h(st::suggestPriceBox.buttonPadding);
 	button->widthValue() | rpl::filter([=] {
@@ -387,6 +394,7 @@ void AddStakePresets(
 				wrap,
 				rpl::single(FormatTonAmount(nanoTon).full + diamond),
 				st::stakePresetButton);
+			button->setTextTransform(RoundButtonTextTransform::ToUpper);
 			button->setClickedCallback([=] {
 				callback(nanoTon);
 			});
@@ -429,7 +437,7 @@ void EmojiGameStakeBox(
 	auto helper = Text::CustomEmojiHelper();
 	const auto beta = helper.paletteDependent(
 		Text::CustomEmojiTextBadge(
-			tr::lng_stake_game_beta(tr::now).toUpper(),
+			tr::lng_stake_game_beta(tr::now, tr::upper),
 			st::customEmojiTextBadge));
 	const auto sixText = helper.image({
 		.image = MakeEmojiFrame(6, st::emojiSize),
@@ -474,14 +482,15 @@ void EmojiGameStakeBox(
 	const auto sixContext = helper.context();
 	const auto factory = [=](
 			QStringView data,
-			const Text::MarkedContext &context) {
+			const Text::MarkedContext &context)
+	-> std::unique_ptr<Text::CustomEmoji> {
 		if (auto result = sixContext.customEmojiFactory(data, context)) {
-			return std::make_unique<Text::LimitedLoopsEmoji>(
+			return MakeWrappedEmoji<Text::LimitedLoopsEmoji>(
 				std::move(result),
 				0,
 				true);
 		}
-		return std::unique_ptr<Text::LimitedLoopsEmoji>();
+		return nullptr;
 	};
 	const auto context = Text::MarkedContext{
 		.customEmojiFactory = factory,

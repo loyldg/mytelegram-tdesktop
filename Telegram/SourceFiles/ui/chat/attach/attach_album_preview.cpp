@@ -10,13 +10,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_album_thumbnail.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/effects/spoiler_mess.h"
-#include "ui/widgets/popup_menu.h"
 #include "ui/painter.h"
-#include "lang/lang_keys.h"
 #include "styles/style_chat.h"
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
-#include "styles/style_menu_icons.h"
 
 #include <QtWidgets/QApplication>
 
@@ -38,13 +35,11 @@ AlbumPreview::AlbumPreview(
 	const style::ComposeControls &st,
 	gsl::span<Ui::PreparedFile> items,
 	const Text::MarkedContext &captionContext,
-	SendFilesWay way,
-	Fn<bool(int, AttachActionType)> actionAllowed)
+	SendFilesWay way)
 : RpWidget(parent)
 , _st(st)
 , _captionContext(captionContext)
 , _sendWay(way)
-, _actionAllowed(std::move(actionAllowed))
 , _dragTimer([=] { switchToDrag(); }) {
 	setMouseTracking(true);
 	prepareThumbs(items);
@@ -103,6 +98,8 @@ void AlbumPreview::updateFileRows() {
 	for (auto i = 0; i < _order.size(); i++) {
 		const auto &thumb = _thumbs[_order[i]];
 		thumb->setButtonVisible(isFile && !thumb->isCompressedSticker());
+		// Video edits only apply when the file is sent as a video.
+		thumb->setModifyAllowed(!isFile && thumb->canEditVideo());
 		thumb->moveButtons(top);
 		top += thumb->fileHeight() + st::sendMediaRowSkip;
 	}
@@ -128,6 +125,16 @@ bool AlbumPreview::canHaveSpoiler(int index) const {
 void AlbumPreview::toggleSpoilers(bool enabled) {
 	for (auto &thumb : _thumbs) {
 		thumb->setSpoiler(enabled);
+	}
+}
+
+void AlbumPreview::setSelectionMode(bool enabled) {
+	_selectionMode = enabled;
+}
+
+void AlbumPreview::setSelected(int index, bool selected) {
+	if (index >= 0 && index < _order.size()) {
+		_thumbs[_order[index]]->setSelected(selected);
 	}
 }
 
@@ -178,6 +185,7 @@ void AlbumPreview::prepareThumbs(gsl::span<Ui::PreparedFile> items) {
 	const auto layout = generateOrderedLayout();
 	_thumbs.reserve(count);
 	for (auto i = 0; i != count; ++i) {
+		const auto self = std::make_shared<AlbumThumbnail*>(nullptr);
 		_thumbs.push_back(std::make_unique<AlbumThumbnail>(
 			_st,
 			items[i],
@@ -186,8 +194,9 @@ void AlbumPreview::prepareThumbs(gsl::span<Ui::PreparedFile> items) {
 			this,
 			[=] { update(); },
 			[=](QRect rect) { update(rect); },
-			[=] { changeThumbByIndex(orderIndex(thumbUnderCursor())); },
-			[=] { deleteThumbByIndex(orderIndex(thumbUnderCursor())); }));
+			[=] { changeThumbByIndex(orderIndex(*self)); },
+			[=] { deleteThumbByIndex(orderIndex(*self)); }));
+		*self = _thumbs.back().get();
 		if (_thumbs.back()->isCompressedSticker()) {
 			_hasMixedFileHeights = true;
 		}
@@ -381,11 +390,23 @@ void AlbumPreview::paintAlbum(Painter &p) const {
 	const auto top = contentTop();
 	for (const auto &thumb : _thumbs) {
 		if (thumb.get() != _paintedAbove) {
-			thumb->paintInAlbum(p, left, top, shrink, moveProgress);
+			thumb->paintInAlbum(
+				p,
+				left,
+				top,
+				shrink,
+				moveProgress,
+				_sendWay.sendLargePhotos());
 		}
 	}
 	if (_paintedAbove) {
-		_paintedAbove->paintInAlbum(p, left, top, shrink, moveProgress);
+		_paintedAbove->paintInAlbum(
+			p,
+			left,
+			top,
+			shrink,
+			moveProgress,
+			_sendWay.sendLargePhotos());
 	}
 }
 
@@ -403,7 +424,12 @@ void AlbumPreview::paintPhotos(Painter &p, QRect clip) const {
 		} else if (bottom <= clip.y()) {
 			continue;
 		}
-		thumb->paintPhoto(p, left, top, outerWidth);
+		thumb->paintPhoto(
+			p,
+			left,
+			top,
+			outerWidth,
+			_sendWay.sendLargePhotos());
 	}
 }
 
@@ -443,10 +469,6 @@ void AlbumPreview::paintFiles(Painter &p, QRect clip) const {
 			thumb->paintFile(p, left, top, outerWidth);
 		}
 	}
-}
-
-AlbumThumbnail *AlbumPreview::thumbUnderCursor() {
-	return findThumb(mapFromGlobal(QCursor::pos()));
 }
 
 void AlbumPreview::deleteThumbByIndex(int index) {
@@ -493,6 +515,10 @@ void AlbumPreview::mousePressEvent(QMouseEvent *e) {
 	const auto position = e->pos();
 	cancelDrag();
 	if (const auto thumb = findThumb(position)) {
+		if (selectingByClick(e, thumb)) {
+			_selectPressedThumb = thumb;
+			return;
+		}
 		_draggedStartPosition = position;
 		_pressedThumb = thumb;
 		_pressedButtonType = thumb->buttonTypeFromPoint(position);
@@ -593,6 +619,12 @@ void AlbumPreview::updateSuggestedDrag(QPoint position) {
 }
 
 void AlbumPreview::mouseReleaseEvent(QMouseEvent *e) {
+	if (const auto thumb = base::take(_selectPressedThumb)) {
+		if (e->button() == Qt::LeftButton && findThumb(e->pos()) == thumb) {
+			_thumbSelected.fire(orderIndex(thumb));
+		}
+		return;
+	}
 	if (_draggedThumb) {
 		finishDrag();
 		_shrinkAnimation.start(
@@ -606,49 +638,21 @@ void AlbumPreview::mouseReleaseEvent(QMouseEvent *e) {
 	} else if (const auto thumb = base::take(_pressedThumb)) {
 		const auto was = _pressedButtonType;
 		const auto now = thumb->buttonTypeFromPoint(e->pos());
-		if (e->button() == Qt::RightButton) {
-			showContextMenu(thumb, e->globalPos());
-		} else if (was == now) {
+		if (e->button() == Qt::LeftButton && was == now) {
 			thumbButtonsCallback(thumb, now);
 		}
 	}
 	_pressedButtonType = AttachButtonType::None;
 }
 
-void AlbumPreview::showContextMenu(
-		not_null<AlbumThumbnail*> thumb,
-		QPoint position) {
-	_menu = base::make_unique_q<Ui::PopupMenu>(
-		this,
-		st::popupMenuWithIcons);
-
-	const auto index = orderIndex(thumb);
-	if (_actionAllowed(index, AttachActionType::ToggleSpoiler)
-		&& _sendWay.sendImagesAsPhotos()) {
-		const auto spoilered = thumb->hasSpoiler();
-		_menu->addAction(spoilered
-			? tr::lng_context_disable_spoiler(tr::now)
-			: tr::lng_context_spoiler_effect(tr::now), [=] {
-			thumb->setSpoiler(!spoilered);
-		}, spoilered ? &st::menuIconSpoilerOff : &st::menuIconSpoiler);
-	}
-	if (_actionAllowed(index, AttachActionType::EditCover)) {
-		_menu->addAction(tr::lng_context_edit_cover(tr::now), [=] {
-			_thumbEditCoverRequested.fire_copy(index);
-		}, &st::menuIconEdit);
-
-		if (_actionAllowed(index, AttachActionType::ClearCover)) {
-			_menu->addAction(tr::lng_context_clear_cover(tr::now), [=] {
-				_thumbClearCoverRequested.fire_copy(index);
-			}, &st::menuIconCancel);
-		}
-	}
-
-	if (_menu->empty()) {
-		_menu = nullptr;
-	} else {
-		_menu->popup(position);
-	}
+bool AlbumPreview::selectingByClick(
+		QMouseEvent *e,
+		not_null<AlbumThumbnail*> thumb) const {
+	return !_sendWay.sendImagesAsPhotos()
+		&& thumb->selectable()
+		&& (e->button() == Qt::LeftButton)
+		&& (_selectionMode
+			|| e->modifiers().testFlag(Qt::ControlModifier));
 }
 
 void AlbumPreview::switchToDrag() {
@@ -698,7 +702,7 @@ QImage AlbumPreview::generatePriceTagBackground() const {
 		p.translate(geometry.center());
 		p.scale(wscale, hscale);
 		p.translate(-geometry.center());
-		thumb->paintInAlbum(p, 0, 0, 1., 1.);
+		thumb->paintInAlbum(p, 0, 0, 1., 1., _sendWay.sendLargePhotos());
 		p.restore();
 	}
 	p.end();

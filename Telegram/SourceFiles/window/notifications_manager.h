@@ -77,21 +77,11 @@ struct custom_is_fast_copy_type<Window::Notifications::ChangeType> : std::true_t
 
 } // namespace base
 
-namespace base::options {
-
-template <typename Type>
-class option;
-
-using toggle = option<bool>;
-
-} // namespace base::options
-
 namespace Window::Notifications {
 
 extern const char kOptionCustomNotification[];
 extern const char kOptionGNotification[];
-extern base::options::toggle OptionGNotification;
-
+extern const char kOptionMacModernNotifications[];
 extern const char kOptionHideReplyButton[];
 
 class Manager;
@@ -122,6 +112,12 @@ public:
 	void clearIncomingFromTopic(not_null<Data::ForumTopic*> topic);
 	void clearIncomingFromSublist(not_null<Data::SavedSublist*> sublist);
 	void clearIncomingFromHistory(not_null<History*> history);
+	void clearReadFromTopic(
+		not_null<Data::ForumTopic*> topic,
+		MsgId readTillId);
+	void clearReadFromSublist(
+		not_null<Data::SavedSublist*> sublist,
+		MsgId readTillId);
 	void clearFromSession(not_null<Main::Session*> session);
 	void clearFromItem(not_null<HistoryItem*> item);
 	void clearAll();
@@ -148,6 +144,7 @@ public:
 
 private:
 	struct Waiter;
+	struct Alert;
 
 	struct SkipState {
 		enum Value {
@@ -175,19 +172,25 @@ private:
 		crl::time delay = 0;
 		crl::time when = 0;
 	};
-	struct ReactionNotificationId {
+	struct SentNotificationId {
 		FullMsgId itemId;
 		uint64 sessionId = 0;
 
 		friend inline bool operator<(
-				ReactionNotificationId a,
-				ReactionNotificationId b) {
+				SentNotificationId a,
+				SentNotificationId b) {
 			return std::pair(a.itemId, a.sessionId)
 				< std::pair(b.itemId, b.sessionId);
 		}
 	};
 
 	void clearForThreadIf(Fn<bool(not_null<Data::Thread*>)> predicate);
+	void clearReadIncoming(
+		not_null<Data::Thread*> thread,
+		Fn<bool(not_null<HistoryItem*>)> read);
+	void rememberShownIncoming(
+		not_null<Data::Thread*> thread,
+		not_null<HistoryItem*> item);
 
 	[[nodiscard]] SkipState skipNotification(
 		Data::ItemNotification notification) const;
@@ -196,8 +199,9 @@ private:
 	[[nodiscard]] Timing countTiming(
 		not_null<Data::Thread*> thread,
 		crl::time minimalDelay) const;
-	[[nodiscard]] bool skipReactionNotification(
-		not_null<HistoryItem*> item) const;
+	[[nodiscard]] bool skipSentNotification(
+		not_null<HistoryItem*> item,
+		base::flat_map<SentNotificationId, crl::time> &already) const;
 
 	void showNext();
 	void showGrouped();
@@ -219,11 +223,17 @@ private:
 
 	base::flat_map<
 		not_null<Data::Thread*>,
-		base::flat_map<crl::time, PeerData*>> _whenAlerts;
+		base::flat_multi_map<crl::time, Alert>> _whenAlerts;
+	base::flat_map<
+		not_null<Data::Thread*>,
+		base::flat_set<MsgId>> _shownIncoming;
 
 	mutable base::flat_map<
-		ReactionNotificationId,
+		SentNotificationId,
 		crl::time> _sentReactionNotifications;
+	mutable base::flat_map<
+		SentNotificationId,
+		crl::time> _sentPollVoteNotifications;
 
 	std::unique_ptr<Manager> _manager;
 	rpl::event_stream<> _managerChanged;
@@ -276,6 +286,7 @@ public:
 		int forwardedCount = 0;
 		PeerData *reactionFrom = nullptr;
 		Data::ReactionId reactionId;
+		QByteArray pollVoteOption;
 		std::optional<DocumentId> soundId;
 	};
 
@@ -314,6 +325,9 @@ public:
 		NotificationId id,
 		ActivateOptions &&options = {});
 	void notificationReplied(NotificationId id, const TextWithTags &reply);
+	void notificationActionActivated(
+		NotificationId id,
+		const QString &actionId);
 
 	struct DisplayOptions {
 		bool hideNameAndPhoto : 1 = false;
@@ -332,6 +346,13 @@ public:
 		not_null<HistoryItem*> item,
 		const Data::ReactionId &reaction,
 		bool hideContent);
+	[[nodiscard]] static TextWithEntities ComposePollVoteNotification(
+		not_null<HistoryItem*> item,
+		const QByteArray &option,
+		bool hideContent);
+	[[nodiscard]] static ContextId ItemContextId(not_null<HistoryItem*> item);
+	[[nodiscard]] static ContextId SublistContextId(
+		not_null<Data::SavedSublist*> sublist);
 
 	[[nodiscard]] TextWithEntities addTargetAccountName(
 		TextWithEntities title,
@@ -398,6 +419,10 @@ public:
 	}
 
 	using NotificationSound = Media::Audio::LocalSound;
+	struct NotificationAction {
+		QString id;
+		QString text;
+	};
 	struct NotificationInfo {
 		not_null<PeerData*> peer;
 		MsgId topicRootId = 0;
@@ -408,6 +433,7 @@ public:
 		QString message;
 		Fn<NotificationSound()> sound;
 		DisplayOptions options;
+		std::vector<NotificationAction> actions;
 	};
 
 protected:

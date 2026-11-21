@@ -74,6 +74,7 @@ struct ChatThemeBackgroundData {
 struct ChatThemeBubblesData {
 	std::vector<QColor> colors;
 	std::optional<QColor> accent;
+	bool dark = false;
 };
 
 struct CacheBackgroundRequest {
@@ -83,8 +84,9 @@ struct CacheBackgroundRequest {
 	float64 gradientProgress = 1.;
 
 	explicit operator bool() const {
-		return !background.prepared.isNull()
-			|| !background.gradientForFill.isNull();
+		return !area.isEmpty()
+			&& (!background.prepared.isNull()
+				|| !background.gradientForFill.isNull());
 	}
 };
 
@@ -217,18 +219,19 @@ private:
 	ChatThemeKey _key;
 	std::unique_ptr<style::palette> _palette;
 	ChatThemeBackground _mutableBackground;
+	std::optional<QColor> _backgroundAverage;
 	BackgroundState _backgroundState;
 	Animations::Simple _backgroundFade;
 	CacheBackgroundRequest _backgroundCachingRequest;
 	CacheBackgroundRequest _nextCachingRequest;
 	CacheBackgroundResult _backgroundNext;
-	int _backgroundVersion = 0;
 	QSize _cacheBackgroundArea;
 	crl::time _lastBackgroundAreaChangeTime = 0;
 	std::optional<base::Timer> _cacheBackgroundTimer;
 
 	CachedBackground _bubblesBackground;
 	QImage _bubblesBackgroundPrepared;
+	std::optional<QColor> _bubblesBackgroundAverage;
 	CacheBackgroundRequest _bubblesCachingRequest;
 	QSize _cacheBubblesArea;
 	crl::time _lastBubblesAreaChangeTime = 0;
@@ -287,6 +290,10 @@ struct BackgroundImageFields {
 	int rotation);
 [[nodiscard]] ChatThemeBackground PrepareBackgroundImage(
 	const ChatThemeBackgroundData &data);
+[[nodiscard]] std::vector<QColor> BubblesGradientColors(
+	const ChatThemeBubblesData &data);
+[[nodiscard]] QImage PrepareBubblesBackground(
+	const ChatThemeBubblesData &data);
 [[nodiscard]] QImage PrepareGiftSymbol(
 	const std::unique_ptr<Text::CustomEmoji> &emoji);
 

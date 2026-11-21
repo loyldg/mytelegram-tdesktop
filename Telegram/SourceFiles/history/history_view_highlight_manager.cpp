@@ -66,6 +66,12 @@ Ui::ChatPaintHighlight ElementHighlighter::state(
 		auto result = _animation.state();
 		result.range = _highlighted.part;
 		result.todoItemId = _highlighted.todoListId;
+		result.pollOption = _highlighted.pollOption;
+		result.richQuote = {
+			.page = _highlighted.richPage,
+			.from = _highlighted.richFrom,
+			.till = _highlighted.richTill,
+		};
 		return result;
 	}
 	return {};
@@ -90,20 +96,52 @@ ElementHighlighter::Highlight ElementHighlighter::computeHighlight(
 					leaderId,
 					leaderView->selectionFromQuote(quote),
 					quote.highlight.todoItemId,
+					quote.highlight.pollOption,
 				};
 			}
 		}
-		return { leaderId, {}, quote.highlight.todoItemId };
+		return {
+			leaderId,
+			{},
+			quote.highlight.todoItemId,
+			quote.highlight.pollOption,
+		};
+	} else if (quote.highlight.richQuote) {
+		auto result = Highlight{
+			item->fullId(),
+			{},
+			quote.highlight.todoItemId,
+			quote.highlight.pollOption,
+		};
+		if (const auto view = _viewForItem(item)) {
+			if (const auto rich = view->richSelectionFromQuote(quote)) {
+				result.richPage = rich.page;
+				result.richFrom = rich.from;
+				result.richTill = rich.till;
+			}
+		}
+		return result;
 	} else if (quote.highlight.quote.empty()) {
-		return { item->fullId(), {}, quote.highlight.todoItemId };
+		return {
+			item->fullId(),
+			{},
+			quote.highlight.todoItemId,
+			quote.highlight.pollOption,
+		};
 	} else if (const auto view = _viewForItem(item)) {
 		return {
 			item->fullId(),
 			view->selectionFromQuote(quote),
 			quote.highlight.todoItemId,
+			quote.highlight.pollOption,
 		};
 	}
-	return { item->fullId(), {}, quote.highlight.todoItemId };
+	return {
+		item->fullId(),
+		{},
+		quote.highlight.todoItemId,
+		quote.highlight.pollOption,
+	};
 }
 
 void ElementHighlighter::highlight(Highlight data) {
@@ -117,7 +155,10 @@ void ElementHighlighter::highlight(Highlight data) {
 				}
 			}
 			_highlighted = data;
-			_animation.start((!data.part.empty() || data.todoListId)
+			_animation.start((!data.part.empty()
+					|| data.todoListId
+					|| !data.pollOption.isEmpty()
+					|| data.richPage)
 				&& !IsSubGroupSelection(data.part));
 
 			repaintHighlightedItem(view);
@@ -199,7 +240,7 @@ void ElementHighlighter::AnimationManager::start(bool withTextPart) {
 	const auto finish = [=] {
 		cancel();
 		_parent._lastHighlightedMessageId = base::take(
-			_parent._highlighted.itemId);
+			_parent._highlighted).itemId;
 		_parent.checkNextHighlight();
 	};
 	cancel();
