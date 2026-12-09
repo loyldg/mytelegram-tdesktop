@@ -27,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
 
+#include <QtGui/QPainter>
+
 namespace Data {
 namespace {
 
@@ -73,6 +75,7 @@ bool SavedSublist::inMonoforum() const {
 void SavedSublist::apply(const SublistReadTillUpdate &update) {
 	if (update.out) {
 		setOutboxReadTill(update.readTillId);
+		return;
 	} else if (update.readTillId >= _inboxReadTillId) {
 		setInboxReadTill(
 			update.readTillId,
@@ -86,6 +89,9 @@ void SavedSublist::apply(const SublistReadTillUpdate &update) {
 				_unreadCount.current(),
 				_inboxReadTillId));
 	}
+	Core::App().notifications().clearReadFromSublist(
+		this,
+		update.readTillId);
 }
 
 void SavedSublist::apply(const MessageUpdate &update) {
@@ -941,7 +947,7 @@ int SavedSublist::chatListNameVersion() const {
 }
 
 void SavedSublist::paintUserpic(
-		Painter &p,
+		QPainter &p,
 		Ui::PeerUserpicView &view,
 		const Dialogs::Ui::PaintContext &context) const {
 	_sublistHistory->paintUserpic(p, view, context);
