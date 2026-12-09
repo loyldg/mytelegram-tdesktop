@@ -188,34 +188,6 @@ auto PersonalChannelController::chosen() const
 	return _chosen.events();
 }
 
-Window::SessionController *ApplyAccountIndex(
-		not_null<Window::SessionController*> controller,
-		int accountIndex) {
-	if (accountIndex <= 0) {
-		return nullptr;
-	}
-	const auto list = Core::App().domain().orderedAccounts();
-	if (accountIndex > int(list.size())) {
-		return nullptr;
-	}
-	const auto account = list[accountIndex - 1];
-	if (account == &controller->session().account()) {
-		return controller;
-	} else if (const auto window = Core::App().windowFor({ account })) {
-		if (&window->account() != account) {
-			Core::App().domain().maybeActivate(account);
-			if (&window->account() != account) {
-				return nullptr;
-			}
-		}
-		const auto session = window->sessionController();
-		if (session) {
-			return session;
-		}
-	}
-	return nullptr;
-}
-
 void SavePersonalChannel(
 		not_null<Window::SessionController*> window,
 		ChannelData *channel) {
@@ -608,6 +580,15 @@ bool SidebarRequested(const QMap<QString, QString> &params) {
 		&& value != u"0"_q;
 }
 
+std::optional<TimeId> VideoTimestampParam(
+		const QMap<QString, QString> &params) {
+	const auto value = params.value(u"t"_q);
+	if (value.isEmpty()) {
+		return std::nullopt;
+	}
+	return ParseVideoTimestamp(value);
+}
+
 bool OpenTonConnectQuery(
 		not_null<Window::SessionController*> controller,
 		const QString &query) {
@@ -655,7 +636,6 @@ bool ResolveUsernameOrPhone(
 		match->captured(1),
 		qthelp::UrlParamNameTransform::ToLower);
 
-	// A dApp link must not choose the account, so this precedes "acc".
 	if (!params.value(u"domain"_q).compare(
 			u"sendgrams"_q,
 			Qt::CaseInsensitive)) {
@@ -666,17 +646,12 @@ bool ResolveUsernameOrPhone(
 		}
 	}
 
-	if (params.contains(u"acc"_q)) {
-		const auto switched = ApplyAccountIndex(
+	// Any parameter, like start or startapp, still goes to the bot.
+	if (params.size() == 1
+		&& Wallet::OpenWalletInsteadOfOldBot(
 			controller,
-			params.value(u"acc"_q).toInt());
-		if (switched) {
-			controller = switched;
-		} else {
-			controller->showToast(u"Could not activate account %1."_q.arg(
-				params.value(u"acc"_q)));
-			return false;
-		}
+			params.value(u"domain"_q))) {
+		return true;
 	}
 
 	const auto domainParam = params.value(u"domain"_q);
@@ -780,7 +755,6 @@ bool ResolveUsernameOrPhone(
 	const auto threadParam = params.value(u"thread"_q);
 	const auto threadId = topicId ? topicId : threadParam.toInt();
 	const auto gameParam = params.value(u"game"_q);
-	const auto videot = params.value(u"t"_q);
 	const auto pollOption = PollOptionFromLink(
 		params.value(u"option"_q));
 	if (params.contains(u"direct"_q)) {
@@ -807,9 +781,7 @@ bool ResolveUsernameOrPhone(
 		.giftCollectionId = giftCollectionId,
 		.sharedMediaTab = sharedMediaTab,
 		.sidebar = SidebarRequested(params),
-		.videoTimestamp = (!videot.isEmpty()
-			? ParseVideoTimestamp(videot)
-			: std::optional<TimeId>()),
+		.videoTimestamp = VideoTimestampParam(params),
 		.text = params.value(u"text"_q),
 		.repliesInfo = commentId
 			? Window::RepliesByLinkInfo{
@@ -888,6 +860,7 @@ bool ResolvePrivatePost(
 		.pollOption = pollOption,
 		.sharedMediaTab = ParseSharedMediaType(params.value(u"tab"_q)),
 		.sidebar = SidebarRequested(params),
+		.videoTimestamp = VideoTimestampParam(params),
 		.repliesInfo = commentId
 			? Window::RepliesByLinkInfo{
 				Window::CommentId{ commentId }
@@ -963,7 +936,9 @@ bool OpenMediaTimestamp(
 				context ? context->topicRootId() : MsgId(0),
 				context ? context->sublistPeerId() : PeerId(0),
 				false,
-				time));
+				time,
+				false,
+				true));
 		} else if (document->isSong() || document->isVoiceMessage()) {
 			session->local().setMediaLastPlaybackPosition(documentId, time);
 			Media::Player::instance()->play({ document, itemId });
@@ -1879,8 +1854,12 @@ bool ResolveOAuth(
 
 bool TryRouterForLocalUrl(
 		Window::SessionController *controller,
-		const QString &command) {
-	return DeepLinks::Router::Instance().tryHandle(controller, command);
+		const QString &command,
+		const QVariant &context) {
+	return DeepLinks::Router::Instance().tryHandle(
+		controller,
+		command,
+		context.value<ClickHandlerContext>().preview);
 }
 
 const std::vector<LocalUrlHandler> &LocalUrlHandlers() {
@@ -2111,16 +2090,24 @@ QString TryConvertUrlToLocal(QString url) {
 		const auto protocol = tonsiteMatch->captured(1);
 		return u"tonsite://"_q + url.mid(protocol.size());
 	}
-	auto subdomainMatch = regex_match(u"^(https?://)?([a-zA-Z0-9\\_]+)\\.t\\.me(/\\d+)?/?(\\?.+)?"_q, url, matchOptions);
+	auto subdomainMatch = regex_match(u"^(https?://)?([a-zA-Z0-9\\_]+)\\.t\\.me"_q, url, matchOptions);
 	if (subdomainMatch) {
 		const auto name = subdomainMatch->captured(2);
 		if (name.size() > 1 && name != "www") {
+			const auto protocol = subdomainMatch->captured(1);
+			auto tail = url.mid(
+				protocol.size() + name.size() + u".t.me"_q.size());
+			const auto fragment = tail.indexOf('#');
+			if (fragment >= 0) {
+				tail.truncate(fragment);
+			}
+			if (!tail.isEmpty()
+				&& !tail.startsWith('/')
+				&& !tail.startsWith('?')) {
+				return url;
+			}
 			const auto result = TryConvertUrlToLocal(
-				subdomainMatch->captured(1)
-				+ "t.me/"
-				+ name
-				+ subdomainMatch->captured(3)
-				+ subdomainMatch->captured(4));
+				protocol + "t.me/" + name + tail);
 			return (result.startsWith("tg://resolve?domain=")
 					|| IsGetPremiumLocalUrl(result))
 				? result
@@ -2220,6 +2207,8 @@ QString TryConvertUrlToLocal(QString url) {
 				result += '&' + params;
 			}
 			return result;
+		} else if (const auto botInviteMatch = regex_match(u"^botinvite/([a-zA-Z0-9\\.\\_]+)/?(\\?|#|$)"_q, query, matchOptions)) {
+			return u"tg://botinvite?username="_q + url_encode(botInviteMatch->captured(1));
 		} else if (const auto privateMatch = regex_match(u"^"
 			"c/(\\-?\\d+)"
 			"("
@@ -2403,6 +2392,7 @@ void ResolveAndShowUniqueGift(
 
 		const auto &data = result.data();
 		session->data().processUsers(data.vusers());
+		session->data().processChats(data.vchats());
 		if (const auto gift = Api::FromTL(session, data.vgift())) {
 			Core::App().hideMediaView();
 
@@ -2433,11 +2423,20 @@ void ResolveAndShowUniqueGift(
 TimeId ParseVideoTimestamp(QStringView value) {
 	const auto kExp = u"^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$"_q;
 	const auto m = QRegularExpression(kExp).match(value);
-	return m.hasMatch()
-		? (m.capturedView(1).toInt() * 3600
-			+ m.capturedView(2).toInt() * 60
-			+ m.capturedView(3).toInt())
-		: value.toInt();
+	if (!m.hasMatch()) {
+		return value.toInt();
+	}
+	auto total = int64(0);
+	for (auto i = 1; i != 4; ++i) {
+		const auto component = m.capturedView(i);
+		auto ok = true;
+		const auto parsed = component.isEmpty() ? 0 : component.toInt(&ok);
+		if (!ok) {
+			return 0;
+		}
+		total = total * 60 + parsed;
+	}
+	return (total > std::numeric_limits<TimeId>::max()) ? 0 : TimeId(total);
 }
 
 } // namespace Core
