@@ -680,6 +680,8 @@ ListWidget::ListWidget(
 		}, lifetime());
 	}
 
+	Dialogs::Ui::SubscribeToVideoUserpicsPowerSaving(this, &_videoUserpics);
+
 	_session->data().viewRepaintRequest(
 	) | rpl::on_next([this](Data::RequestViewRepaint data) {
 		if (data.view->delegate() == this) {
@@ -6087,7 +6089,7 @@ std::unique_ptr<QMimeData> ListWidget::prepareDrag() {
 		return true;
 	};
 	const auto forwardSelection = uponSelected
-		&& !_delegate->listAllowsDragForward()
+		&& (_selected.size() == 1 || !_delegate->listAllowsDragForward())
 		&& !_selected.empty()
 		&& canForwardAll();
 	if (auto mimeData = TextUtilities::MimeDataFromText(selectedText)) {
@@ -7150,7 +7152,7 @@ QAccessible::Role ListWidget::accessibilityChildSubItemRole() const {
 	return QAccessible::Cell;
 }
 
-QString ListWidget::accessibilityChildSubItemName(
+QString ListWidget::accessibilityChildSubItemDescription(
 		int row,
 		int column) const {
 	const auto barIndex = accessibilityUnreadBarIndex();
@@ -7164,7 +7166,7 @@ QString ListWidget::accessibilityChildSubItemName(
 	return HistoryView::MessageSubItemLabel(active[column]);
 }
 
-QString ListWidget::accessibilityChildSubItemValue(
+QString ListWidget::accessibilityChildSubItemName(
 		int row,
 		int column) const {
 	const auto barIndex = accessibilityUnreadBarIndex();
