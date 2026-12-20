@@ -1010,6 +1010,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_power_chat_background" = "Wallpaper rotation";
 "lng_settings_power_chat_spoiler" = "Animated spoiler effect";
 "lng_settings_power_chat_effects" = "Effects in messages";
+"lng_settings_power_chat_userpics" = "Animated profile pictures";
 "lng_settings_power_calls" = "Animations in Calls";
 "lng_settings_power_ui" = "Interface animations";
 "lng_settings_power_auto" = "Save Power on Low Battery";
@@ -4393,6 +4394,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_gift_buy_onchain_gas" = "Gas";
 "lng_gift_buy_onchain_total" = "Total";
 "lng_gift_buy_onchain_network_fee" = "Network fee";
+"lng_gift_buy_onchain_network_fee_approx" = "Network fee: ~{amount} Grams";
+"lng_gift_buy_onchain_move_pending" = "The gift will appear in My Gifts once the transfer is confirmed. If the transfer fails, it will stay in {path}.";
 "lng_gift_buy_wallet_repriced" = "The price in Grams has changed. Check the new amount and press Buy again.";
 "lng_gift_buy_wallet_link" = "Buy with Grams from My Wallet {arrow}";
 "lng_gift_buy_wallet_warnings" = "• Pay the exact amount in one transfer. Partial or split payments are lost.\n• Paying more buys no extra Stars: exactly the listing's price is credited.\n• The same payment is never credited twice.\n• If the purchase fails, the Stars stay on your balance, even if the gift was for someone else.";
@@ -4767,6 +4770,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_gift_craft_chance_symbol" = "{percent} chance the crafted gift will have **{name}** symbol.";
 "lng_gift_craft_button" = "Craft {gift}";
 "lng_gift_craft_button_chance" = "{percent} Success Chance";
+"lng_gift_craft_purchasing" = "Purchase in progress...";
+"lng_gift_craft_confirming_title" = "Confirming purchase…";
+"lng_gift_craft_confirming_about" = "You can craft once it's done.";
 "lng_gift_craft_select_title" = "Select Gifts";
 "lng_gift_craft_select_your" = "Your gifts";
 "lng_gift_craft_select_none" = "You don't have other gifts from this collection.";
@@ -5487,6 +5493,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_bot_no_webview" = "Unfortunately, you can't open this menu with your current system configuration.";
 "lng_bot_webview_failed" = "Could not initialize WebView.";
 "lng_bot_webview_crashed" = "Webview crashed.";
+"lng_bot_webview_vulnerable_title" = "Security warning";
+"lng_bot_webview_vulnerable_text" = "The WebKitGTK library on your system is outdated and is known to be **vulnerable**.\n\nContinue only if you **fully trust** {bot}. Otherwise it may **take control of your computer**.";
 "lng_bot_remove_from_menu" = "Remove from menu";
 "lng_bot_remove_from_menu_sure" = "Remove {bot} from the attachment menu?";
 "lng_bot_remove_from_menu_done" = "Bot removed from the menu.";
@@ -5500,7 +5508,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_bot_add_to_menu" = "{bot} asks your permission to be added as an option to your attachment menu so you can access it from any chat.";
 "lng_bot_add_to_menu_done" = "Bot added to the menu.";
 "lng_bot_will_be_added" = "{bot} shortcuts will be added to the attachment menu and the main menu.";
-"lng_bot_side_menu_new" = "NEW";
 "lng_bot_menu_not_supported" = "This bot can't be added to the attachment menu.";
 "lng_bot_menu_button" = "Menu";
 "lng_bot_close_warning_title" = "Warning";
@@ -8602,6 +8609,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_stealth_mode_already_about" = "The creators of stories you view in the next **{left}** won't see you in the viewers' lists.";
 
 "lng_stories_link_invalid" = "This link is broken or has expired.";
+"lng_stories_link_view_as" = "View as {account}?";
+"lng_stories_link_view_about" = "{author} will be able to see that you viewed their story.";
 "lng_stories_live_finished" = "The live story has ended.";
 
 "lng_stats_title" = "Statistics";
@@ -9429,6 +9438,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_wallet_connect_request_recipients#other" = "{count} recipients";
 "lng_wallet_connect_request_recipients_title" = "Recipients";
 "lng_wallet_connect_request_preview" = "Preview";
+"lng_wallet_connect_request_preview_about" = "This preview is an estimate. Incoming transfers are not guaranteed.";
 "lng_wallet_connect_request_actions" = "Actions";
 "lng_wallet_connect_request_transfer" = "Transfer";
 "lng_wallet_connect_request_fee_loading" = "Estimating the network fee…";
@@ -9527,6 +9537,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_mac_menu_player_previous" = "Previous";
 "lng_mac_menu_profiles" = "Profiles";
 
+"lng_mac_touchbar_rotate" = "Rotate left";
+"lng_mac_touchbar_picture_in_picture" = "Picture in Picture";
+"lng_mac_touchbar_seek_bar" = "Seek bar";
+"lng_mac_touchbar_track_position" = "Playback position";
 "lng_mac_touchbar_favorite_stickers" = "Favorite stickers";
 
 "lng_mac_hold_to_quit" = "Hold {text} to Quit";
